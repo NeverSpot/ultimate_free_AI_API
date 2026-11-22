@@ -3,6 +3,15 @@ import jwt from 'jsonwebtoken';
 export interface JwtPayload {
   userId: string;
   username: string;
+  /**
+   * Session revocation counter — the value of `users.token_version` when this
+   * token was minted. The JWT auth middleware rejects a token whose `tv` is
+   * behind the stored column, which is how a password reset or change signs
+   * every existing device out without a server-side session table. Absent on
+   * tokens minted before the column existed; those compare equal to its
+   * default of 0, so shipping this does not sign anyone out.
+   */
+  tv?: number;
   exp?: number;
   iat?: number;
 }
