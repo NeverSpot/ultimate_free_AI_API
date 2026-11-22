@@ -298,7 +298,11 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
     await verificationStore.remove(email);
 
     const token = signJwt(
-      { userId: created.user.id, username: created.user.username },
+      {
+        userId: created.user.id,
+        username: created.user.username,
+        tv: created.user.token_version ?? 0,
+      },
       deps.jwtSecret,
     );
     reply.header('Set-Cookie', sessionCookie.serialize(token, deps.nodeEnv));
@@ -331,7 +335,10 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
     // "Get New" makes persistence permanent.
     const gatewayApiKey = await deps.userStore.getGatewayApiKey(user.id);
 
-    const token = signJwt({ userId: user.id, username: user.username }, deps.jwtSecret);
+    const token = signJwt(
+      { userId: user.id, username: user.username, tv: user.token_version ?? 0 },
+      deps.jwtSecret,
+    );
     reply.header('Set-Cookie', sessionCookie.serialize(token, deps.nodeEnv));
     return reply.send({
       userId: user.id,

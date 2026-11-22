@@ -173,14 +173,23 @@ export function createUserModel(db: DbExecutor, masterKey?: string) {
   async function verifyPassword(
     username: string,
     password: string,
-  ): Promise<{ id: string; username: string; email: string } | null> {
+  ): Promise<{ id: string; username: string; email: string; token_version?: number } | null> {
     const user = await findByUsername(username);
     if (!user || user.password_hash === null) {
       // OAuth-only accounts have no hash: treat exactly like a wrong password.
       return null;
     }
     const ok = await crypto.verifyPassword(password, user.password_hash);
-    return ok ? { id: user.id, username: user.username, email: user.email } : null;
+    // The session routes mint `tv` from this, so a verified login can never
+    // produce a token that the middleware already considers stale.
+    return ok
+      ? {
+          id: user.id,
+          username: user.username,
+          email: user.email,
+          token_version: user.token_version ?? 0,
+        }
+      : null;
   }
 
   /** Set when an email is proven by another route (OAuth link to an existing account). */
