@@ -87,7 +87,11 @@ describe('user model — token version and password updates', () => {
 
     const update = calls.find((call) => /update\s+users/i.test(call.sql));
     assert.ok(update, 'updatePassword must issue an UPDATE');
-    assert.match(update.sql, /set\s+password_hash\s*=\s*\$1/i, 'password_hash must be the bound value');
+    assert.match(
+      update.sql,
+      /set\s+password_hash\s*=\s*\$1/i,
+      'password_hash must be the bound value',
+    );
     assert.deepEqual(update.params, ['aa:bb', 'u1']);
   });
 

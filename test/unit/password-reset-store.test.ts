@@ -19,7 +19,10 @@ function collectingDb(
       params: readonly unknown[] = [],
     ): Promise<DbResult<Row>> {
       calls.push({ sql, params });
-      const response = responses[Math.min(index, responses.length - 1)] ?? { rows: [], rowCount: 0 };
+      const response = responses[Math.min(index, responses.length - 1)] ?? {
+        rows: [],
+        rowCount: 0,
+      };
       index += 1;
       return {
         rows: (response.rows ?? []) as Row[],

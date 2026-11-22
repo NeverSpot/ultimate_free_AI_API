@@ -29,29 +29,39 @@ function authFor(storedVersion: number | undefined) {
 }
 
 test('a token whose version matches the stored counter authenticates', async () => {
-  const user = await authFor(4).tryAuthenticate(requestWith(cookieFor({ userId: 'u1', username: 'alice', tv: 4 })));
+  const user = await authFor(4).tryAuthenticate(
+    requestWith(cookieFor({ userId: 'u1', username: 'alice', tv: 4 })),
+  );
   assert.deepEqual(user, { userId: 'u1', username: 'alice' });
 });
 
 test('a token one version behind is rejected — that is the reset sign-out', async () => {
-  const user = await authFor(5).tryAuthenticate(requestWith(cookieFor({ userId: 'u1', username: 'alice', tv: 4 })));
+  const user = await authFor(5).tryAuthenticate(
+    requestWith(cookieFor({ userId: 'u1', username: 'alice', tv: 4 })),
+  );
   assert.equal(user, null);
 });
 
 test('a token minted before the column existed still authenticates at version 0', async () => {
   // No tv claim at all, stored counter still 0: deploying the column must not
   // sign anybody out.
-  const user = await authFor(0).tryAuthenticate(requestWith(cookieFor({ userId: 'u1', username: 'alice' })));
+  const user = await authFor(0).tryAuthenticate(
+    requestWith(cookieFor({ userId: 'u1', username: 'alice' })),
+  );
   assert.deepEqual(user, { userId: 'u1', username: 'alice' });
 });
 
 test('a legacy token is rejected once the counter has been bumped', async () => {
-  const user = await authFor(1).tryAuthenticate(requestWith(cookieFor({ userId: 'u1', username: 'alice' })));
+  const user = await authFor(1).tryAuthenticate(
+    requestWith(cookieFor({ userId: 'u1', username: 'alice' })),
+  );
   assert.equal(user, null);
 });
 
 test('a stored counter that is absent is treated as zero', async () => {
-  const user = await authFor(undefined).tryAuthenticate(requestWith(cookieFor({ userId: 'u1', username: 'alice' })));
+  const user = await authFor(undefined).tryAuthenticate(
+    requestWith(cookieFor({ userId: 'u1', username: 'alice' })),
+  );
   assert.deepEqual(user, { userId: 'u1', username: 'alice' });
 });
 

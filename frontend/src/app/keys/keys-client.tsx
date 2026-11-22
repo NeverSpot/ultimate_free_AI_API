@@ -987,7 +987,12 @@ export default function KeysPage() {
           )}
 
           <div className="mt-1 flex justify-end gap-3">
-            <button type="button" onClick={closePasswordChange} disabled={pwLoading} className={BUTTON}>
+            <button
+              type="button"
+              onClick={closePasswordChange}
+              disabled={pwLoading}
+              className={BUTTON}
+            >
               Cancel
             </button>
             <button

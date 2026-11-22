@@ -24,10 +24,8 @@ export function assertPasswordPolicy(
   param = 'password',
 ): asserts password is string {
   if (typeof password !== 'string' || password.length < MIN_PASSWORD_LENGTH) {
-    throw new ApiError(
-      'client',
-      `${param} must be at least ${MIN_PASSWORD_LENGTH} characters`,
-      { param },
-    );
+    throw new ApiError('client', `${param} must be at least ${MIN_PASSWORD_LENGTH} characters`, {
+      param,
+    });
   }
 }

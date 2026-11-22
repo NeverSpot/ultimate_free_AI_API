@@ -151,10 +151,7 @@ export function createUserModel(db: DbExecutor, masterKey?: string) {
       username: string;
       email: string;
       token_version?: number;
-    }>(
-      `select id, username, email, token_version from users where id = $1`,
-      [userId],
-    );
+    }>(`select id, username, email, token_version from users where id = $1`, [userId]);
     return result.rows[0] ?? null;
   }
 
