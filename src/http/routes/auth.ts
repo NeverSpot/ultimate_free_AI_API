@@ -3,6 +3,7 @@ import { ApiError } from '../errors';
 import type { UserModel } from '../../models/user';
 import type { EmailVerificationModel } from '../../models/email-verification';
 import { signJwt } from '../../lib/jwt';
+import { assertPasswordPolicy } from '../../lib/password-policy';
 import { sessionCookie } from '../plugins/session-cookie';
 import {
   generateOtp,
@@ -46,7 +47,6 @@ function requireObjectBody(body: unknown): Record<string, unknown> {
 }
 
 const USERNAME_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{2,31}$/;
-const MIN_PASSWORD_LENGTH = 8;
 
 export interface AuthRouteDeps {
   userStore: UserModel;
@@ -107,11 +107,8 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
         { param: 'username' },
       );
     }
-    if (password.length < MIN_PASSWORD_LENGTH) {
-      throw new ApiError('client', `password must be at least ${MIN_PASSWORD_LENGTH} characters`, {
-        param: 'password',
-      });
-    }
+    // Shared with reset and change so the three routes cannot drift apart.
+    assertPasswordPolicy(password);
     if (!deps.jwtSecret) {
       throw new ApiError('auth', 'jwt not configured');
     }
