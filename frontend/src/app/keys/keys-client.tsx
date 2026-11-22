@@ -166,6 +166,14 @@ export default function KeysPage() {
   const [regenLoading, setRegenLoading] = useState(false);
   const [regenError, setRegenError] = useState('');
 
+  // Change password modal
+  const [pwOpen, setPwOpen] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [nextPassword, setNextPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [pwLoading, setPwLoading] = useState(false);
+  const [pwError, setPwError] = useState('');
+
   // Delete confirmation
   const [deleteTarget, setDeleteTarget] = useState<{
     key: KeySummary;
@@ -345,6 +353,39 @@ export default function KeysPage() {
     setRegenOpen(false);
     setRegenPassword('');
     setRegenError('');
+  }
+
+  function openPasswordChange() {
+    setCurrentPassword('');
+    setNextPassword('');
+    setConfirmPassword('');
+    setPwError('');
+    setPwOpen(true);
+  }
+
+  function closePasswordChange() {
+    if (pwLoading) return;
+    setPwOpen(false);
+    setPwError('');
+  }
+
+  async function handleChangePassword(event: FormEvent) {
+    event.preventDefault();
+    setPwError('');
+    if (nextPassword !== confirmPassword) {
+      setPwError('The new passwords do not match');
+      return;
+    }
+    setPwLoading(true);
+    try {
+      await api.passwordChange({ currentPassword, newPassword: nextPassword });
+      setPwOpen(false);
+      flashSuccess('Password changed. Other devices have been signed out.');
+    } catch (caught) {
+      setPwError(caught instanceof Error ? caught.message : 'Could not change the password');
+    } finally {
+      setPwLoading(false);
+    }
   }
 
   async function handleRegenerateKey(e: FormEvent) {
@@ -826,6 +867,16 @@ export default function KeysPage() {
         </>
       )}
 
+      <section className="mt-8 rounded-xl border border-slate-800 bg-slate-900/40 p-5">
+        <h2 className="text-sm font-semibold text-slate-100">Password</h2>
+        <p className="mt-1 text-sm leading-relaxed text-slate-400">
+          Changing your password signs out every other device. This browser stays signed in.
+        </p>
+        <button type="button" onClick={openPasswordChange} className={`${BUTTON} mt-4`}>
+          Change password
+        </button>
+      </section>
+
       <Dialog open={regenOpen} onClose={closeRegen} labelledBy="regen-gateway-key-title">
         <h2 id="regen-gateway-key-title" className="text-lg font-semibold text-slate-100">
           Regenerate gateway key
@@ -868,6 +919,84 @@ export default function KeysPage() {
             >
               {regenLoading && <Loader2 className="animate-spin" size={14} />}
               {regenLoading ? 'Regenerating…' : 'Regenerate key'}
+            </button>
+          </div>
+        </form>
+      </Dialog>
+
+      <Dialog open={pwOpen} onClose={closePasswordChange} labelledBy="change-password-title">
+        <h2 id="change-password-title" className="text-lg font-semibold text-slate-100">
+          Change password
+        </h2>
+        <p className="mt-2 text-sm leading-relaxed text-slate-400">
+          You stay signed in here. Every other device is signed out immediately.
+        </p>
+
+        <form onSubmit={handleChangePassword} className="mt-4 flex flex-col gap-4">
+          <div>
+            <label htmlFor="current-password" className="mb-1 block text-sm text-slate-300">
+              Current password
+            </label>
+            <input
+              id="current-password"
+              type="password"
+              required
+              value={currentPassword}
+              onChange={(event) => setCurrentPassword(event.target.value)}
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-copper"
+              autoComplete="current-password"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="new-password" className="mb-1 block text-sm text-slate-300">
+              New password
+            </label>
+            <input
+              id="new-password"
+              type="password"
+              required
+              minLength={8}
+              value={nextPassword}
+              onChange={(event) => setNextPassword(event.target.value)}
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-copper"
+              autoComplete="new-password"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="confirm-password" className="mb-1 block text-sm text-slate-300">
+              Confirm new password
+            </label>
+            <input
+              id="confirm-password"
+              type="password"
+              required
+              minLength={8}
+              value={confirmPassword}
+              onChange={(event) => setConfirmPassword(event.target.value)}
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-copper"
+              autoComplete="new-password"
+            />
+          </div>
+
+          {pwError && (
+            <p role="alert" className="text-sm text-red-400">
+              {pwError}
+            </p>
+          )}
+
+          <div className="mt-1 flex justify-end gap-3">
+            <button type="button" onClick={closePasswordChange} disabled={pwLoading} className={BUTTON}>
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={pwLoading}
+              className="inline-flex items-center gap-2 rounded-lg bg-copper px-4 py-2 text-sm font-medium text-ink transition hover:bg-copper-lift disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {pwLoading && <Loader2 className="animate-spin" size={14} />}
+              {pwLoading ? 'Updating...' : 'Change password'}
             </button>
           </div>
         </form>

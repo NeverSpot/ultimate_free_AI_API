@@ -124,6 +124,18 @@ export interface RegenerateKeyResponse {
   gateway_api_key: string;
 }
 
+export interface PasswordForgotResponse {
+  otp_required: true;
+  email: string;
+  expires_in_seconds: number;
+  /** Development only: the API echoes the code when dev return is enabled. */
+  dev_code?: string;
+}
+
+export interface PasswordOkResponse {
+  ok: true;
+}
+
 export interface UsageSummary {
   /** Rolling window the server used; 30 unless configured otherwise. */
   window_days: number;
@@ -305,5 +317,27 @@ export const api = {
       headers: getHeaders(body !== undefined),
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     });
+  },
+
+  /** Ask for a reset code. Always succeeds for a well-formed address. */
+  passwordForgot(email: string): Promise<PasswordForgotResponse> {
+    return api.post<PasswordForgotResponse>('/auth/password/forgot', { email });
+  },
+
+  /** Spend a reset code and set a new password. Signs out every existing session. */
+  passwordReset(body: {
+    email: string;
+    code: string;
+    newPassword: string;
+  }): Promise<PasswordOkResponse> {
+    return api.post<PasswordOkResponse>('/auth/password/reset', body);
+  },
+
+  /** Change the password of the signed-in user; other devices are signed out. */
+  passwordChange(body: {
+    currentPassword: string;
+    newPassword: string;
+  }): Promise<PasswordOkResponse> {
+    return api.post<PasswordOkResponse>('/auth/password/change', body);
   },
 };

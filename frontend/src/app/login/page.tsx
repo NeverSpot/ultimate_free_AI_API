@@ -1,6 +1,7 @@
 'use client';
 
 import { FormEvent, Suspense, useEffect, useState } from 'react';
+import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
   api,
@@ -371,6 +372,12 @@ function LoginPageInner() {
               >
                 {loading ? 'Signing in...' : 'Sign In'}
               </button>
+
+              <p className="text-center text-sm">
+                <Link href="/forgot-password" className="text-copper hover:text-copper-lift">
+                  Forgot password?
+                </Link>
+              </p>
             </form>
           </div>
         ) : registerStep === 'verify' ? (
