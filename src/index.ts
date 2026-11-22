@@ -5,6 +5,8 @@ import { buildServer } from './http/server';
 import { createUserModel } from './models/user';
 import { createUserProviderKeyModel } from './models/user-provider-key';
 import { createEmailVerificationModel } from './models/email-verification';
+import { createPasswordResetModel } from './models/password-reset';
+import { createAuthRateLimitModel } from './models/auth-rate-limit';
 import { createOAuthAccountModel } from './models/oauth-account';
 import { createMailer } from './lib/mailer';
 import { createUsageModel } from './models/usage';
@@ -34,6 +36,11 @@ async function main(): Promise<void> {
   const userStore = createUserModel(db, config.encryptionKey);
   const providerKeyStore = createUserProviderKeyModel(db, config.encryptionKey);
   const emailVerificationStore = createEmailVerificationModel(db);
+  const passwordResetStore = createPasswordResetModel(db);
+  // Fixed windows for the two unauthenticated password routes. Literals, not new
+  // env vars: the beta has no ops knob for these, and reusing the OTP policy would
+  // tie two unrelated lifetimes together. 10 hits / 15 min per IP.
+  const authRateLimit = createAuthRateLimitModel(db, { windowSeconds: 900, maxPerWindow: 10 });
   const oauthAccounts = createOAuthAccountModel(db, config.encryptionKey);
   // Request accounting feeds the keys dashboard's usage strip. Batched so a
   // chat response never waits on an insert; flushed and closed on shutdown.
@@ -78,6 +85,8 @@ async function main(): Promise<void> {
     accountingStore,
     providerKeyStore,
     emailVerificationStore,
+    passwordResetStore,
+    authRateLimit,
     oauthAccounts,
     mailer,
     gatewayKeyAuth,
