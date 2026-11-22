@@ -177,6 +177,14 @@ function createFakeUserStore(options: { legacyUsernames?: Iterable<string> } = {
     return plaintextByUserId.get(userId) ?? null;
   }
 
+  async function updatePassword(): Promise<never> {
+    throw new Error('updatePassword is not exercised by the auth route tests');
+  }
+
+  async function bumpTokenVersion(): Promise<never> {
+    throw new Error('bumpTokenVersion is not exercised by the auth route tests');
+  }
+
   return {
     createUser,
     createUserWithHash,
@@ -189,6 +197,8 @@ function createFakeUserStore(options: { legacyUsernames?: Iterable<string> } = {
     markEmailVerified,
     setGatewayApiKeyHash,
     getGatewayApiKey,
+    updatePassword,
+    bumpTokenVersion,
   };
 }
 

@@ -137,6 +137,8 @@ function createFakeUserStore(): FakeUserStore {
     markEmailVerified: async () => undefined,
     setGatewayApiKeyHash: async () => 'gk_unused',
     getGatewayApiKey: async () => null,
+    updatePassword: async () => undefined,
+    bumpTokenVersion: async () => undefined,
   };
 }
 

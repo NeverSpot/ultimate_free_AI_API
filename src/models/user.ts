@@ -13,6 +13,17 @@ export interface User {
   gateway_api_key_iv?: Buffer | null;
   gateway_api_key_auth_tag?: Buffer | null;
   created_at: Date;
+  /**
+   * Session revocation counter. Every session JWT carries the value it was
+   * minted with; bumping this column invalidates all of them at once. Read by
+   * the `tv` check in `http/middleware/jwt-auth.ts`.
+   *
+   * Optional in the type, guaranteed by the query: every statement that reads a
+   * user now selects this column, but absent/legacy shapes (and the fakes in
+   * the existing test suite) must stay assignable. Absence means 0 — the
+   * column's default — everywhere it is compared.
+   */
+  token_version?: number;
 }
 
 export interface NewUser {
@@ -57,7 +68,7 @@ export function createUserModel(db: DbExecutor, masterKey?: string) {
          (username, email, password_hash, gateway_api_key_hash,
           gateway_api_key_enc, gateway_api_key_iv, gateway_api_key_auth_tag, email_verified_at)
        values ($1, $2, $3, $4, $5, $6, $7, case when $8 then now() else null end)
-       returning id, username, email, password_hash, gateway_api_key_hash, created_at`,
+       returning id, username, email, password_hash, gateway_api_key_hash, token_version, created_at`,
       [
         input.username,
         input.email,
@@ -113,7 +124,7 @@ export function createUserModel(db: DbExecutor, masterKey?: string) {
 
   async function findByUsername(username: string): Promise<User | null> {
     const result = await db.query<User>(
-      `select id, username, email, password_hash, gateway_api_key_hash, created_at
+      `select id, username, email, password_hash, gateway_api_key_hash, token_version, created_at
        from users
        where username = $1`,
       [username],
@@ -124,7 +135,7 @@ export function createUserModel(db: DbExecutor, masterKey?: string) {
   /** Case-insensitive: the edge lowercases, but legacy rows may not be. */
   async function findByEmail(email: string): Promise<User | null> {
     const result = await db.query<User>(
-      `select id, username, email, password_hash, gateway_api_key_hash, created_at
+      `select id, username, email, password_hash, gateway_api_key_hash, token_version, created_at
        from users
        where lower(email) = lower($1)`,
       [email],
@@ -134,9 +145,14 @@ export function createUserModel(db: DbExecutor, masterKey?: string) {
 
   async function findById(
     userId: string,
-  ): Promise<{ id: string; username: string; email: string } | null> {
-    const result = await db.query<{ id: string; username: string; email: string }>(
-      `select id, username, email from users where id = $1`,
+  ): Promise<{ id: string; username: string; email: string; token_version?: number } | null> {
+    const result = await db.query<{
+      id: string;
+      username: string;
+      email: string;
+      token_version?: number;
+    }>(
+      `select id, username, email, token_version from users where id = $1`,
       [userId],
     );
     return result.rows[0] ?? null;
@@ -197,6 +213,31 @@ export function createUserModel(db: DbExecutor, masterKey?: string) {
   }
 
   /**
+   * Replace the stored password hash for one user.
+   *
+   * Throws when the id matches no row: a reset that wrote nothing must never be
+   * reported back to the caller as successful.
+   */
+  async function updatePassword(userId: string, passwordHash: string): Promise<void> {
+    const result = await db.query(`update users set password_hash = $1 where id = $2`, [
+      passwordHash,
+      userId,
+    ]);
+    if ((result.rowCount ?? 0) === 0) {
+      throw new Error('updatePassword: user not found');
+    }
+  }
+
+  /**
+   * Increment the session counter, invalidating every JWT minted before this
+   * call. The bump happens inside the SQL statement so two concurrent resets
+   * cannot lose one another's increment.
+   */
+  async function bumpTokenVersion(userId: string): Promise<void> {
+    await db.query(`update users set token_version = token_version + 1 where id = $1`, [userId]);
+  }
+
+  /**
    * Return the user's gateway API key, decrypting the stored copy.
    *
    * Returns null when no recoverable key exists (legacy row from before
@@ -247,6 +288,8 @@ export function createUserModel(db: DbExecutor, masterKey?: string) {
     markEmailVerified,
     setGatewayApiKeyHash,
     getGatewayApiKey,
+    updatePassword,
+    bumpTokenVersion,
   };
 }
 
