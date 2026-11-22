@@ -194,3 +194,34 @@ export function otpMail(input: {
     ].join(''),
   };
 }
+
+/**
+ * The reset mail. Copy is deliberately distinct from `otpMail`: a reset request
+ * changes nothing unless the code is used, and the message has to say so, because
+ * anyone can trigger it for any address they know.
+ */
+export function passwordResetMail(input: {
+  code: string;
+  ttlMinutes: number;
+  appName?: string;
+}): Pick<MailMessage, 'subject' | 'text' | 'html'> {
+  const appName = input.appName ?? 'Ultimate Free AI';
+  const minutes = Math.max(1, Math.round(input.ttlMinutes));
+  const subject = `${input.code} is your ${appName} password reset code`;
+
+  return {
+    subject,
+    text: [
+      `Your ${appName} password reset code is ${input.code}.`,
+      '',
+      `It expires in ${minutes} minutes and can be used once.`,
+      'If you did not request this, ignore this email — no password has been changed.',
+    ].join('\n'),
+    html: [
+      `<p>Your ${escapeHtml(appName)} password reset code is:</p>`,
+      `<p style="font-size:28px;font-weight:700;letter-spacing:6px;font-family:monospace">${escapeHtml(input.code)}</p>`,
+      `<p>It expires in ${minutes} minutes and can be used once.</p>`,
+      '<p style="color:#666">If you did not request this, ignore this email — no password has been changed.</p>',
+    ].join(''),
+  };
+}
