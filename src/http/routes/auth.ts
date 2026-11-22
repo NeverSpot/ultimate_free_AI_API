@@ -420,15 +420,20 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
       });
     }
 
+    // Mint the code before looking the account up, so an unknown address pays the
+    // same CSPRNG + HMAC cost as a real one. The response body is already
+    // identical; this stops the two paths being distinguishable by timing too.
+    const code = generateOtp();
+    const codeHash = hashOtp(code, email, otpPepper);
+
     // Only a real account gets a code, but the response below is built outside
     // this branch so the two paths cannot drift apart by accident.
     let devCode: string | undefined;
     const user = await deps.userStore.findByEmail(email);
     if (user !== null) {
-      const code = generateOtp();
       const started = await passwordResetStore.start({
         email,
-        codeHash: hashOtp(code, email, otpPepper),
+        codeHash,
         ttlSeconds: policy.ttlSeconds,
         cooldownSeconds: policy.resendCooldownSeconds,
       });
