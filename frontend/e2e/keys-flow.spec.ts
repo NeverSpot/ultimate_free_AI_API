@@ -178,7 +178,7 @@ test('register, add a provider key, test it, then delete it', async ({ page }) =
   await expect(page.getByText('groq key')).toBeVisible();
 
   await page.getByRole('button', { name: 'Test' }).click();
-  await expect(page.getByText(/Works — llama-3\.1-8b-free · 42 ms/)).toBeVisible();
+  await expect(page.getByText(/Works: llama-3\.1-8b-free, 42 ms, 8 tokens/)).toBeVisible();
 
   await page.getByRole('button', { name: 'Remove groq key' }).click();
   await expect(page.getByRole('dialog')).toBeVisible();

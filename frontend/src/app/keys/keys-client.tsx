@@ -3,8 +3,29 @@
 import type { FormEvent } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Check, Copy, Eye, EyeOff, Loader2, Play, RefreshCw, Trash2 } from 'lucide-react';
+import {
+  Check,
+  CircleCheck,
+  CircleDashed,
+  Clock,
+  Copy,
+  Eye,
+  EyeOff,
+  Loader2,
+  Play,
+  RefreshCw,
+  Trash2,
+  TriangleAlert,
+} from 'lucide-react';
 import { Dialog } from '@/components/site/dialog';
+import {
+  ALERT_ERROR,
+  ALERT_OK,
+  BUTTON,
+  BUTTON_QUIET,
+  FIELD,
+  describeState,
+} from '@/components/site/controls';
 import {
   api,
   ApiError,
@@ -24,8 +45,8 @@ import { useSession } from '@/components/session-provider';
 
 /**
  * The keys screen has two jobs: hand the user their gateway key, and let them
- * manage the provider keys that key routes through. Everything below is built
- * around those two jobs — no stats theatre, no second navigation.
+ * manage the provider keys that key routes through. The gateway key panel is
+ * the one strong surface; everything below it is hairline rows on the ground.
  */
 interface ProviderDef {
   id: string;
@@ -112,12 +133,39 @@ function formatCost(value: number): string {
   }).format(value);
 }
 
+/** The four states a provider row or a stored key can be in, said in a word. */
+type StatusTone = 'ready' | 'needs-key' | 'parked' | 'failing';
+
+const STATUS_MARK: Record<StatusTone, { icon: typeof CircleCheck; tone: string }> = {
+  ready: { icon: CircleCheck, tone: 'text-emerald-400' },
+  'needs-key': { icon: CircleDashed, tone: 'text-slate-400' },
+  parked: { icon: Clock, tone: 'text-amber-400' },
+  failing: { icon: TriangleAlert, tone: 'text-red-400' },
+};
+
+/**
+ * What the row says about itself. A provider with no key cannot be ready, a
+ * parked key outranks the router's health, and health outranks a plain key.
+ */
+function providerStatus(
+  providerKeys: KeySummary[],
+  health: ProviderHealth | undefined,
+): { tone: StatusTone; label: string } {
+  if (providerKeys.length === 0) return { tone: 'needs-key', label: 'Needs a key' };
+
+  const parked = providerKeys.find((key) => key.parked);
+  if (parked) {
+    return { tone: 'parked', label: `Parked, back in ${formatRetry(parked.retry_after_ms)}` };
+  }
+
+  if (health === 'degraded') return { tone: 'failing', label: 'Degraded' };
+  if (health === 'unhealthy') return { tone: 'failing', label: 'Failing' };
+  return { tone: 'ready', label: 'Ready' };
+}
+
 // The gateway key is held in memory only. It used to be mirrored to
 // localStorage in three shapes; now the server is asked for it when the user
 // reveals or copies it, and a reload forgets it.
-
-const BUTTON =
-  'inline-flex items-center justify-center gap-2 rounded-lg border border-slate-700 px-3 py-2 text-sm font-medium text-slate-200 transition hover:border-slate-500 hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50';
 
 export default function KeysPage() {
   const router = useRouter();
@@ -539,8 +587,8 @@ export default function KeysPage() {
     <div className="mx-auto max-w-5xl px-4 py-10">
       <header>
         <h1 className="text-3xl font-semibold tracking-tight text-slate-100">Keys</h1>
-        <p className="mt-2 text-sm text-slate-400">
-          Signed in as <span className="text-slate-200">{user?.username ?? '…'}</span>. Provider
+        <p className="mt-2 max-w-[62ch] text-sm leading-relaxed text-slate-400">
+          Signed in as <span className="text-slate-200">{user?.username ?? '...'}</span>. Provider
           keys are encrypted before they are stored.
         </p>
       </header>
@@ -548,89 +596,89 @@ export default function KeysPage() {
       {sessionError && (
         <div
           role="alert"
-          className="mt-5 flex flex-col gap-3 rounded-xl border border-red-500/30 bg-red-950/30 px-4 py-3 text-sm text-red-300 sm:flex-row sm:items-center sm:justify-between"
+          className={`${ALERT_ERROR} mt-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between`}
         >
           <span>{sessionError}, so your keys could not be loaded.</span>
-          <button type="button" onClick={refreshSession} className={BUTTON}>
-            <RefreshCw size={14} />
+          <button type="button" onClick={refreshSession} className={`${BUTTON_QUIET} shrink-0`}>
+            <RefreshCw size={14} aria-hidden />
             Retry
           </button>
         </div>
       )}
 
       {error && (
-        <div
-          role="alert"
-          className="mt-5 rounded-xl border border-red-500/30 bg-red-950/30 px-4 py-3 text-sm text-red-300"
-        >
+        <div role="alert" className={`${ALERT_ERROR} mt-6`}>
           {error}
         </div>
       )}
 
       {success && (
-        <div
-          role="status"
-          className="mt-5 rounded-xl border border-emerald-500/30 bg-emerald-950/30 px-4 py-3 text-sm text-emerald-300"
-        >
+        <div role="status" className={`${ALERT_OK} mt-6`}>
           {success}
         </div>
       )}
 
-      {/* Gateway key — the one credential every client needs. */}
+      {/* The gateway key: the one credential every client needs, and the one
+          surface on this screen that carries weight. */}
       <section
         aria-labelledby="gateway-key-heading"
-        className="mt-6 rounded-2xl border border-slate-800 bg-slate-900/50 p-5"
+        className="mt-8 rounded-2xl border border-copper/25 bg-slate-900 p-4 sm:p-6"
       >
         <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-          <div>
+          <div className="min-w-0">
             <h2 id="gateway-key-heading" className="text-lg font-semibold text-slate-100">
               Gateway key
             </h2>
-            <p className="mt-1 text-sm text-slate-400">
+            <p className="mt-1 max-w-[52ch] text-sm leading-relaxed text-slate-400">
               Use it as the <code className="font-mono text-xs text-slate-300">api_key</code> in any
               OpenAI client.
             </p>
           </div>
-          <button type="button" onClick={openRegen} className={BUTTON} disabled={!user}>
-            <RefreshCw size={14} />
+          <button
+            type="button"
+            onClick={openRegen}
+            disabled={!user}
+            className={`${BUTTON_QUIET} shrink-0`}
+          >
+            <RefreshCw size={14} aria-hidden />
             Regenerate key
           </button>
         </div>
 
-        <div className="mt-4 flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-950 px-3 py-2">
-          <code className="min-w-0 flex-1 truncate font-mono text-sm text-slate-200">
+        <div className="mt-5 rounded-xl border border-slate-800 bg-slate-950 p-3">
+          <code className="h-num block truncate font-mono text-[0.95rem] leading-6 text-slate-100">
             {keyLoading
-              ? 'Fetching…'
+              ? 'Fetching'
               : gatewayKey !== null && keyRevealed
                 ? gatewayKey
                 : '••••••••••••••••••••'}
           </code>
-          <button
-            type="button"
-            onClick={toggleReveal}
-            disabled={keyLoading || !user}
-            aria-pressed={keyRevealed}
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs text-slate-300 transition hover:text-copper-lift disabled:opacity-50"
-          >
-            {keyRevealed ? <EyeOff size={14} /> : <Eye size={14} />}
-            {keyRevealed ? 'Hide' : 'Reveal'}
-          </button>
-          <button
-            type="button"
-            onClick={copyGatewayKey}
-            disabled={keyLoading || !user}
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs text-slate-300 transition hover:text-copper-lift disabled:opacity-50"
-          >
-            {copied ? <Check size={14} /> : <Copy size={14} />}
-            {copied ? 'Copied' : 'Copy'}
-          </button>
+
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={toggleReveal}
+              disabled={keyLoading || !user}
+              aria-pressed={keyRevealed}
+              className={BUTTON_QUIET}
+            >
+              {keyRevealed ? <EyeOff size={14} aria-hidden /> : <Eye size={14} aria-hidden />}
+              {keyRevealed ? 'Hide' : 'Reveal'}
+            </button>
+            <button
+              type="button"
+              onClick={copyGatewayKey}
+              disabled={keyLoading || !user}
+              className={BUTTON}
+            >
+              {copied ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />}
+              {copied ? 'Copied' : 'Copy'}
+            </button>
+          </div>
         </div>
 
         {keyNotRecoverable && (
-          <div
-            role="alert"
-            className="mt-3 rounded-lg border border-amber-500/30 bg-amber-950/30 px-3 py-2 text-sm leading-relaxed text-amber-300"
-          >
+          <div role="alert" className={`${ALERT_ERROR} mt-4`}>
             This account predates encrypted key storage, so the server cannot show its key. Your
             existing gateway key still works. <strong>Regenerate key</strong> rotates it and
             immediately invalidates the old one. Update every client that uses it.
@@ -645,10 +693,7 @@ export default function KeysPage() {
       {!sessionError && (
         <>
           {catalogError !== '' && (
-            <div
-              role="alert"
-              className="mt-6 rounded-2xl border border-amber-500/30 bg-amber-950/30 px-4 py-3 text-sm leading-relaxed text-amber-300"
-            >
+            <div role="alert" className={`${ALERT_ERROR} mt-6`}>
               The full provider catalog could not be loaded ({catalogError}). The built-in providers
               are shown below; the keys you already saved are unaffected.
             </div>
@@ -665,196 +710,196 @@ export default function KeysPage() {
                 if (rows.length === 0) return null;
 
                 return (
-                  <section key={tier} aria-labelledby={`tier-${tier}`} className="mt-8">
-                    <div className="flex flex-wrap items-baseline justify-between gap-2">
-                      <h2 id={`tier-${tier}`} className="text-base font-semibold text-slate-200">
+                  <section key={tier} aria-labelledby={`tier-${tier}`} className="mt-10">
+                    <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1 border-b border-slate-800/60 pb-3">
+                      <h2 id={`tier-${tier}`} className="text-base font-semibold text-slate-100">
                         {tier === 'free' ? 'Free-tier providers' : 'Credit-based providers'}
                       </h2>
-                      <p className="text-sm text-slate-500">
+                      <p className="max-w-[54ch] text-sm text-slate-500">
                         {tier === 'free'
-                          ? 'Recurring allowances: these keys keep working every day.'
+                          ? 'Recurring allowances, so these keys keep working every day.'
                           : 'One-time signup credit: a key stops working once the balance is spent.'}
                       </p>
                     </div>
 
-                    <ul className="mt-3 overflow-hidden rounded-xl border border-slate-800">
-                      {rows.map((provider, index) => {
+                    <ul
+                      aria-label={
+                        tier === 'free'
+                          ? 'Free-tier providers and their keys'
+                          : 'Credit-based providers and their keys'
+                      }
+                    >
+                      {rows.map((provider) => {
                         const providerKeys = keys.filter((key) =>
                           ownsProvider(provider, key.provider),
                         );
                         const currentValue = values[provider.id] ?? '';
                         const isOperating = operationLoading[provider.id] === true;
+                        const status = providerStatus(providerKeys, healthFor(provider));
+                        const rowError = rowErrors[provider.id];
+                        const errorId = `provider-key-${provider.id}-error`;
 
                         return (
                           <li
                             key={provider.id}
-                            className={index > 0 ? 'border-t border-slate-800/60' : ''}
+                            data-testid={`provider-row-${provider.id}`}
+                            className="border-b border-slate-800/60"
                           >
-                            <div className="grid gap-5 px-4 py-5 sm:grid-cols-[minmax(0,0.9fr)_minmax(0,1.35fr)] sm:gap-8 sm:px-5">
-                              <div>
-                                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                                  <h3 className="text-base font-medium text-slate-100">
-                                    {provider.name}
-                                  </h3>
-                                  <HealthMark status={healthFor(provider)} />
-                                  {providerKeys.length > 0 && (
-                                    <span className="text-xs text-slate-500">
-                                      {providerKeys.length}{' '}
-                                      {providerKeys.length === 1 ? 'key' : 'keys'}
-                                    </span>
-                                  )}
-                                </div>
-                                <p className="mt-1.5 max-w-[46ch] text-sm leading-relaxed text-slate-400">
-                                  {provider.freeNote}
-                                </p>
-                                <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
-                                  <a
-                                    href={provider.signupUrl}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    className="text-copper-lift underline-offset-2 hover:underline"
-                                  >
-                                    Get a key
-                                  </a>
-                                  {provider.requiresEnv && (
-                                    <span className="text-amber-400">
-                                      Server also needs {provider.requiresEnv}
-                                    </span>
-                                  )}
-                                </div>
-                              </div>
+                            <div className="grid gap-x-4 gap-y-3 py-4 sm:min-h-14 sm:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1.6fr)_auto] sm:items-center sm:gap-x-6 sm:py-2">
+                              <h3 className="min-w-0 truncate text-sm font-medium text-slate-100">
+                                {provider.name}
+                              </h3>
 
-                              <div>
+                              <div className="flex min-w-0 flex-col items-start">
+                                <HealthMark tone={status.tone} label={status.label} />
                                 {providerKeys.length > 0 && (
-                                  <ul className="space-y-2">
-                                    {providerKeys.map((key) => (
-                                      <li
-                                        key={key.id}
-                                        className="rounded-lg bg-slate-950/70 px-3 py-3"
-                                      >
-                                        <div className="flex flex-wrap items-start justify-between gap-3">
-                                          <div className="min-w-0">
-                                            <p className="truncate text-sm font-medium text-slate-200">
-                                              {key.label}
-                                            </p>
-                                            <p className="mt-0.5 truncate font-mono text-xs text-slate-500">
-                                              {key.fingerprint.slice(0, 16)}
-                                            </p>
-                                          </div>
-                                          <div className="flex flex-wrap items-center gap-2">
-                                            {key.parked ? (
-                                              <span className="text-xs text-amber-400">
-                                                Parked, back in {formatRetry(key.retry_after_ms)}
-                                              </span>
-                                            ) : (
-                                              <span className="inline-flex items-center gap-1.5 text-xs text-emerald-400">
-                                                <span
-                                                  className="h-1.5 w-1.5 rounded-full bg-current"
-                                                  aria-hidden
-                                                />
-                                                Ready
-                                              </span>
-                                            )}
-                                            <button
-                                              type="button"
-                                              onClick={() => testKey(key)}
-                                              disabled={testingKey[key.id] === true}
-                                              className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 px-2.5 py-1.5 text-xs text-slate-200 transition hover:border-slate-500 hover:bg-slate-800 disabled:opacity-50"
-                                              title="Sends one small request through this key"
-                                            >
-                                              {testingKey[key.id] ? (
-                                                <Loader2 className="animate-spin" size={13} />
-                                              ) : (
-                                                <Play size={13} />
-                                              )}
-                                              {testingKey[key.id] ? 'Testing…' : 'Test'}
-                                            </button>
-                                            <button
-                                              type="button"
-                                              onClick={() => requestDelete(key)}
-                                              aria-label={`Remove ${key.label}`}
-                                              title="Remove this key"
-                                              className="rounded-md border border-slate-700 p-1.5 text-red-400 transition hover:border-red-500/50 hover:bg-slate-800"
-                                            >
-                                              <Trash2 size={13} />
-                                            </button>
-                                          </div>
-                                        </div>
-
-                                        {testResults[key.id] && (
-                                          <TestOutcome result={testResults[key.id]} />
-                                        )}
-                                        {testErrors[key.id] && (
-                                          <p
-                                            role="alert"
-                                            className="mt-2 text-xs leading-relaxed text-red-400"
-                                          >
-                                            {testErrors[key.id]}
-                                          </p>
-                                        )}
-                                      </li>
-                                    ))}
-                                  </ul>
-                                )}
-
-                                <form
-                                  onSubmit={(e) => {
-                                    e.preventDefault();
-                                    submitProviderKey(provider.id);
-                                  }}
-                                  className={providerKeys.length > 0 ? 'mt-3' : ''}
-                                >
-                                  <label
-                                    htmlFor={`provider-key-${provider.id}`}
-                                    className="sr-only"
-                                  >
-                                    Paste a {provider.name} key
-                                  </label>
-                                  <div className="flex flex-col gap-2 sm:flex-row">
-                                    <input
-                                      ref={(node) => {
-                                        inputRefs.current[provider.id] = node;
-                                      }}
-                                      id={`provider-key-${provider.id}`}
-                                      type="password"
-                                      placeholder={
-                                        providerKeys.length > 0
-                                          ? `Add another ${provider.name} key`
-                                          : `Paste your ${provider.name} key`
-                                      }
-                                      value={currentValue}
-                                      onChange={(e) =>
-                                        setValues((s) => ({
-                                          ...s,
-                                          [provider.id]: e.target.value,
-                                        }))
-                                      }
-                                      autoComplete="off"
-                                      className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus-visible:border-copper"
-                                    />
-                                    <button
-                                      type="submit"
-                                      disabled={isOperating || !user}
-                                      className={BUTTON}
-                                    >
-                                      {isOperating && (
-                                        <Loader2 className="animate-spin" size={14} />
-                                      )}
-                                      Add key
-                                    </button>
-                                  </div>
-                                </form>
-
-                                {rowErrors[provider.id] && (
-                                  <p
-                                    role="alert"
-                                    className="mt-2 text-sm leading-relaxed text-red-400"
-                                  >
-                                    {rowErrors[provider.id]}
+                                  <p className="mt-0.5 text-xs text-slate-500">
+                                    {providerKeys.length}{' '}
+                                    {providerKeys.length === 1 ? 'key' : 'keys'}
                                   </p>
                                 )}
                               </div>
+
+                              {/* The form dissolves into the grid so the field lands in
+                                  the Key column and its button in Actions. */}
+                              <form
+                                onSubmit={(e) => {
+                                  e.preventDefault();
+                                  submitProviderKey(provider.id);
+                                }}
+                                className="contents"
+                              >
+                                <label htmlFor={`provider-key-${provider.id}`} className="sr-only">
+                                  Paste a {provider.name} key
+                                </label>
+                                <input
+                                  ref={(node) => {
+                                    inputRefs.current[provider.id] = node;
+                                  }}
+                                  id={`provider-key-${provider.id}`}
+                                  type="password"
+                                  placeholder={
+                                    providerKeys.length > 0
+                                      ? `Add another ${provider.name} key`
+                                      : `Paste your ${provider.name} key`
+                                  }
+                                  value={currentValue}
+                                  onChange={(e) =>
+                                    setValues((s) => ({
+                                      ...s,
+                                      [provider.id]: e.target.value,
+                                    }))
+                                  }
+                                  autoComplete="off"
+                                  aria-invalid={rowError ? true : undefined}
+                                  aria-describedby={rowError ? errorId : undefined}
+                                  className={`${FIELD} min-w-0`}
+                                />
+                                <button
+                                  type="submit"
+                                  disabled={isOperating || !user}
+                                  className={`${BUTTON} sm:justify-self-end`}
+                                >
+                                  {isOperating && (
+                                    <Loader2 className="animate-spin" size={14} aria-hidden />
+                                  )}
+                                  {isOperating ? describeState('loading', 'Adding') : 'Add key'}
+                                </button>
+                              </form>
                             </div>
+
+                            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pb-3 text-xs">
+                              <span className="max-w-[54ch] text-slate-500">{provider.freeNote}</span>
+                              <a
+                                href={provider.signupUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="text-copper-lift underline-offset-2 hover:underline"
+                              >
+                                Get a key
+                              </a>
+                              {provider.requiresEnv && (
+                                <span className="text-amber-400">
+                                  Server also needs {provider.requiresEnv}
+                                </span>
+                              )}
+                            </div>
+
+                            {providerKeys.length > 0 && (
+                              <ul className="mb-4 flex flex-col">
+                                {providerKeys.map((key) => (
+                                  <li key={key.id} className="border-l border-slate-800 py-2 pl-3">
+                                    <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                                      <span className="min-w-0 flex-1">
+                                        <span className="block truncate text-sm text-slate-200">
+                                          {key.label}
+                                        </span>
+                                        <span className="mt-0.5 block truncate font-mono text-xs text-slate-500">
+                                          {key.fingerprint.slice(0, 16)}
+                                        </span>
+                                      </span>
+
+                                      {key.parked ? (
+                                        <HealthMark
+                                          tone="parked"
+                                          label={`Parked, back in ${formatRetry(key.retry_after_ms)}`}
+                                        />
+                                      ) : (
+                                        <HealthMark tone="ready" label="Ready" />
+                                      )}
+
+                                      <button
+                                        type="button"
+                                        onClick={() => testKey(key)}
+                                        disabled={testingKey[key.id] === true}
+                                        className={BUTTON_QUIET}
+                                        title="Sends one small request through this key"
+                                      >
+                                        {testingKey[key.id] ? (
+                                          <Loader2 className="animate-spin" size={13} aria-hidden />
+                                        ) : (
+                                          <Play size={13} aria-hidden />
+                                        )}
+                                        {testingKey[key.id]
+                                          ? describeState('loading', 'Testing')
+                                          : 'Test'}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => requestDelete(key)}
+                                        aria-label={`Remove ${key.label}`}
+                                        title="Remove this key"
+                                        className={`${BUTTON_QUIET} px-2 text-red-400`}
+                                      >
+                                        <Trash2 size={13} aria-hidden />
+                                      </button>
+                                    </div>
+
+                                    {testResults[key.id] && (
+                                      <TestOutcome result={testResults[key.id]} />
+                                    )}
+                                    {testErrors[key.id] && (
+                                      <p
+                                        role="alert"
+                                        className="mt-1 text-xs leading-relaxed text-red-400"
+                                      >
+                                        {testErrors[key.id]}
+                                      </p>
+                                    )}
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
+
+                            {rowError && (
+                              <p
+                                id={errorId}
+                                role="alert"
+                                className="pb-3 text-sm leading-relaxed text-red-400"
+                              >
+                                {rowError}
+                              </p>
+                            )}
                           </li>
                         );
                       })}
@@ -867,12 +912,12 @@ export default function KeysPage() {
         </>
       )}
 
-      <section className="mt-8 rounded-xl border border-slate-800 bg-slate-900/40 p-5">
-        <h2 className="text-sm font-semibold text-slate-100">Password</h2>
-        <p className="mt-1 text-sm leading-relaxed text-slate-400">
+      <section className="mt-10 border-t border-slate-800/60 pt-6">
+        <h2 className="text-base font-semibold text-slate-100">Password</h2>
+        <p className="mt-1 max-w-[62ch] text-sm leading-relaxed text-slate-400">
           Changing your password signs out every other device. This browser stays signed in.
         </p>
-        <button type="button" onClick={openPasswordChange} className={`${BUTTON} mt-4`}>
+        <button type="button" onClick={openPasswordChange} className={`${BUTTON_QUIET} mt-4`}>
           Change password
         </button>
       </section>
@@ -897,28 +942,29 @@ export default function KeysPage() {
               required
               value={regenPassword}
               onChange={(e) => setRegenPassword(e.target.value)}
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus-visible:border-copper"
+              className={FIELD}
               autoComplete="current-password"
             />
           </div>
 
           {regenError && (
-            <p role="alert" className="text-sm text-red-400">
+            <p role="alert" className={ALERT_ERROR}>
               {regenError}
             </p>
           )}
 
           <div className="mt-1 flex justify-end gap-3">
-            <button type="button" onClick={closeRegen} disabled={regenLoading} className={BUTTON}>
+            <button
+              type="button"
+              onClick={closeRegen}
+              disabled={regenLoading}
+              className={BUTTON_QUIET}
+            >
               Cancel
             </button>
-            <button
-              type="submit"
-              disabled={regenLoading || !regenPassword}
-              className="inline-flex items-center gap-2 rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-red-500 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {regenLoading && <Loader2 className="animate-spin" size={14} />}
-              {regenLoading ? 'Regenerating…' : 'Regenerate key'}
+            <button type="submit" disabled={regenLoading || !regenPassword} className={BUTTON}>
+              {regenLoading && <Loader2 className="animate-spin" size={14} aria-hidden />}
+              {regenLoading ? describeState('loading', 'Regenerating') : 'Regenerate key'}
             </button>
           </div>
         </form>
@@ -943,7 +989,7 @@ export default function KeysPage() {
               required
               value={currentPassword}
               onChange={(event) => setCurrentPassword(event.target.value)}
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus-visible:border-copper"
+              className={FIELD}
               autoComplete="current-password"
             />
           </div>
@@ -959,7 +1005,7 @@ export default function KeysPage() {
               minLength={8}
               value={nextPassword}
               onChange={(event) => setNextPassword(event.target.value)}
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus-visible:border-copper"
+              className={FIELD}
               autoComplete="new-password"
             />
           </div>
@@ -975,13 +1021,13 @@ export default function KeysPage() {
               minLength={8}
               value={confirmPassword}
               onChange={(event) => setConfirmPassword(event.target.value)}
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus-visible:border-copper"
+              className={FIELD}
               autoComplete="new-password"
             />
           </div>
 
           {pwError && (
-            <p role="alert" className="text-sm text-red-400">
+            <p role="alert" className={ALERT_ERROR}>
               {pwError}
             </p>
           )}
@@ -991,17 +1037,13 @@ export default function KeysPage() {
               type="button"
               onClick={closePasswordChange}
               disabled={pwLoading}
-              className={BUTTON}
+              className={BUTTON_QUIET}
             >
               Cancel
             </button>
-            <button
-              type="submit"
-              disabled={pwLoading}
-              className="inline-flex items-center gap-2 rounded-lg bg-copper px-4 py-2 text-sm font-medium text-ink transition hover:bg-copper-lift disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {pwLoading && <Loader2 className="animate-spin" size={14} />}
-              {pwLoading ? 'Updating...' : 'Change password'}
+            <button type="submit" disabled={pwLoading} className={BUTTON}>
+              {pwLoading && <Loader2 className="animate-spin" size={14} aria-hidden />}
+              {pwLoading ? describeState('loading', 'Updating') : 'Change password'}
             </button>
           </div>
         </form>
@@ -1018,23 +1060,23 @@ export default function KeysPage() {
         </p>
 
         {deleteError && (
-          <p role="alert" className="mt-3 text-sm text-red-400">
+          <p role="alert" className={`${ALERT_ERROR} mt-3`}>
             {deleteError}
           </p>
         )}
 
         <div className="mt-5 flex justify-end gap-3">
-          <button type="button" onClick={closeDelete} disabled={deleteLoading} className={BUTTON}>
-            Cancel
-          </button>
           <button
             type="button"
-            onClick={confirmDelete}
+            onClick={closeDelete}
             disabled={deleteLoading}
-            className="inline-flex items-center gap-2 rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-red-500 disabled:cursor-not-allowed disabled:opacity-50"
+            className={BUTTON_QUIET}
           >
-            {deleteLoading && <Loader2 className="animate-spin" size={14} />}
-            {deleteLoading ? 'Removing…' : 'Remove key'}
+            Cancel
+          </button>
+          <button type="button" onClick={confirmDelete} disabled={deleteLoading} className={BUTTON}>
+            {deleteLoading && <Loader2 className="animate-spin" size={14} aria-hidden />}
+            {deleteLoading ? describeState('loading', 'Removing') : 'Remove key'}
           </button>
         </div>
       </Dialog>
@@ -1042,21 +1084,17 @@ export default function KeysPage() {
   );
 }
 
-function HealthMark({ status }: { status?: ProviderHealth }) {
-  if (status === undefined) return null;
-
-  const tone =
-    status === 'healthy'
-      ? 'text-emerald-400'
-      : status === 'degraded'
-        ? 'text-amber-400'
-        : 'text-red-400';
-  const label = status === 'healthy' ? 'Healthy' : status === 'degraded' ? 'Degraded' : 'Failing';
-
+/**
+ * One status, said in a word and a shape. The word carries the meaning; the
+ * mark only makes the four states tell apart at a glance, so nothing here is
+ * colour alone.
+ */
+function HealthMark({ tone, label }: { tone: StatusTone; label: string }) {
+  const { icon: Icon, tone: colour } = STATUS_MARK[tone];
   return (
-    <span className={`inline-flex items-center gap-1.5 text-xs ${tone}`}>
-      <span className="h-1.5 w-1.5 rounded-full bg-current" aria-hidden />
-      {label}
+    <span className={`inline-flex items-center gap-1.5 text-xs ${colour}`}>
+      <Icon size={13} aria-hidden />
+      <span className="truncate">{label}</span>
     </span>
   );
 }
@@ -1064,7 +1102,7 @@ function HealthMark({ status }: { status?: ProviderHealth }) {
 function TestOutcome({ result }: { result: KeyTestResult }) {
   if (result.ok) {
     return (
-      <p role="status" className="mt-2 text-xs leading-relaxed text-emerald-400">
+      <p role="status" className="mt-1 text-xs leading-relaxed text-emerald-400">
         Works: {result.model ?? 'a free model'}, {result.latency_ms} ms
         {result.prompt_tokens + result.completion_tokens > 0
           ? `, ${result.prompt_tokens + result.completion_tokens} tokens`
@@ -1074,7 +1112,7 @@ function TestOutcome({ result }: { result: KeyTestResult }) {
   }
 
   return (
-    <p role="alert" className="mt-2 text-xs leading-relaxed text-red-400">
+    <p role="alert" className="mt-1 text-xs leading-relaxed text-red-400">
       Failed
       {result.http_status !== null ? ` (HTTP ${result.http_status})` : ''}:{' '}
       {result.error ?? 'the provider rejected the key'}
@@ -1082,48 +1120,66 @@ function TestOutcome({ result }: { result: KeyTestResult }) {
   );
 }
 
+/**
+ * The screen's signature: what the gateway key actually did in the window,
+ * three figures a person can compare, and the window named in words.
+ */
 function UsageStrip({ usage, unavailable }: { usage: UsageSummary | null; unavailable: boolean }) {
   if (unavailable) {
-    return <p className="mt-4 text-xs text-slate-500">Usage is not available on this gateway.</p>;
+    return (
+      <p className="mt-6 border-t border-slate-800/60 pt-5 text-xs text-slate-500">
+        Usage is not available on this gateway.
+      </p>
+    );
   }
 
+  const windowDays = usage?.window_days ?? 30;
+  const windowLabel = `Last ${windowDays} ${windowDays === 1 ? 'day' : 'days'}`;
+
   const cells = [
-    {
-      label: `Requests (${usage?.window_days ?? 30}d)`,
-      value: usage ? formatCount(usage.requests) : null,
-    },
+    { label: 'Requests', value: usage ? formatCount(usage.requests) : null },
     { label: 'Tokens', value: usage ? formatCount(usage.total_tokens) : null },
-    { label: 'Failovers', value: usage ? formatCount(usage.failovers) : null },
     { label: 'Est. cost', value: usage ? formatCost(usage.cost_usd) : null },
   ];
 
   return (
-    <dl className="mt-5 grid grid-cols-2 gap-x-6 gap-y-4 border-t border-slate-800/60 pt-5 sm:grid-cols-4">
-      {cells.map((cell) => (
-        <div key={cell.label}>
-          <dt className="text-xs text-slate-500">{cell.label}</dt>
-          <dd className="mt-1 text-lg font-medium tabular-nums text-slate-100">
-            {cell.value ?? (
-              <span
-                className="inline-block h-6 w-12 rounded bg-slate-800/60 motion-safe:animate-pulse"
-                aria-hidden
-              />
-            )}
-          </dd>
-        </div>
-      ))}
-    </dl>
+    <div className="mt-6 border-t border-slate-800/60 pt-5">
+      <h3 className="text-xs text-slate-500">{windowLabel}</h3>
+
+      <dl className="mt-3 grid grid-cols-3 gap-3 sm:gap-8">
+        {cells.map((cell) => (
+          <div key={cell.label} className="min-w-0">
+            <dt className="text-xs text-slate-500">{cell.label}</dt>
+            <dd className="h-num mt-1 text-2xl font-medium text-slate-100">
+              {cell.value ?? (
+                <span
+                  className="inline-block h-7 w-14 rounded bg-slate-800/60 motion-safe:animate-pulse"
+                  aria-hidden
+                />
+              )}
+            </dd>
+          </div>
+        ))}
+      </dl>
+
+      {usage && (
+        <p className="mt-3 text-xs text-slate-500">
+          Requests that needed a second provider:{' '}
+          <span className="h-num text-slate-300">{formatCount(usage.failovers)}</span>
+        </p>
+      )}
+    </div>
   );
 }
 
 function ProviderSkeleton() {
   return (
-    <div role="status" aria-live="polite" className="mt-8 space-y-3">
+    <div role="status" aria-live="polite" className="mt-10">
       <span className="sr-only">Loading provider keys</span>
       {[0, 1, 2].map((index) => (
         <div
           key={index}
-          className="h-28 rounded-xl border border-slate-800 bg-slate-900/40 motion-safe:animate-pulse"
+          className="h-14 border-b border-slate-800/60 bg-slate-900/40 motion-safe:animate-pulse"
           aria-hidden
         />
       ))}
@@ -1139,13 +1195,13 @@ function EmptyState({ onStart }: { onStart: () => void }) {
   ];
 
   return (
-    <section className="mt-8 rounded-xl border border-slate-800 bg-slate-900/40 p-5">
+    <section className="mt-10 border-t border-slate-800/60 pt-6">
       <h2 className="text-base font-semibold text-slate-100">Nothing to route with yet</h2>
       <p className="mt-1 max-w-[60ch] text-sm leading-relaxed text-slate-400">
         Your gateway key is ready. Add one provider key and requests can start flowing.
       </p>
 
-      <ol className="mt-4 space-y-2 text-sm text-slate-300">
+      <ol className="mt-4 flex flex-col gap-2 text-sm text-slate-300">
         {steps.map((step) => (
           <li key={step} className="flex items-start gap-2">
             <Check className="mt-0.5 shrink-0 text-copper" size={16} aria-hidden />
@@ -1154,11 +1210,7 @@ function EmptyState({ onStart }: { onStart: () => void }) {
         ))}
       </ol>
 
-      <button
-        type="button"
-        onClick={onStart}
-        className="mt-5 inline-flex items-center gap-2 rounded-lg bg-copper px-4 py-2 text-sm font-semibold text-ink transition hover:bg-copper-lift"
-      >
+      <button type="button" onClick={onStart} className={`${BUTTON} mt-5`}>
         Add your first key
       </button>
     </section>
