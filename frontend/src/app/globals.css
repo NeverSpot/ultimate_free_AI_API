@@ -1,7 +1,8 @@
 /* Hallmark · shape: Split broadsheet, the argument left and a live call right · genre: modern-minimal · theme: custom, the project's own teal-and-copper system · job: try · idea: "Free keys from several providers pooled behind one endpoint that fails over before the rate limit bites" · vibe: "dark teal ground, one copper signal, nothing decorative"
  * paper: #02090b · accent: #b87333 · display: Geist · body: Geist · hero: the argument beside the real SDK snippet and one failover · nav: edge-aligned wordmark and session state · footer: one line and three links · imagery: the API snippet and the request transcript, no photographs · signature: one request refused by a provider and served by the next
  * axes: ground/geist/copper · posture: Stage · contrast: pass · fold: pass · v2.0.0 */
-/* Hallmark · pre-emit critique: P4 H4 E5 S4 R4 V3 · weakest: V, the hero is a two-column split like any developer page; answered by making the transcript the signature and holding the copper to one word */
+/* Hallmark · post-build critique: P4 H4 E5 S4 R4 V4 · weakest: H, the provider row now clips its own note behind a `title`, so density was bought with a little discovery; answered by keeping the full note in the title and every status a visible word, never a dot or a hover */
+/* Rulings: "Regenerate key" kept over the plan's "Get new key" (the action destroys a key, and rows already link "Get a key"); the plan's "keep the load-run link" had no referent on the keys screen, so nothing was removed and no URL invented. */
 /* Hallmark · dismissed 74 · this project's @theme redefines the slate scale to its own teal and bone family in the token block above, so slate-* is the declared palette, not Tailwind's default swatch */
 @import 'tailwindcss';
 
