@@ -71,6 +71,8 @@ opencode.json
 docs/block-*.md
 docs/phase-*.md
 docs/superpowers/
+# agent scratch output (kept on disk as evidence, never committed)
+.superpowers/
 docs/worker-brief.md
 
 # generated output and root-level process docs
