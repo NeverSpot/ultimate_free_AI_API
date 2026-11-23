@@ -1,5 +1,5 @@
 import { loadConfig } from '../src/config/env';
-import { createMailer, passwordResetMail } from '../src/lib/mailer';
+import { createMailer } from '../src/lib/mailer';
 
 /**
  * Operator check: does this box actually deliver mail?
@@ -52,9 +52,23 @@ async function main(): Promise<void> {
   }
 
   try {
+    const appName = config.appName ?? 'Ultimate Free AI';
+    const sentAt = new Date().toISOString();
+    // Deliberately not an OTP or reset template: a probe must never look like a real
+    // code, or an operator cannot tell a delivery test from live traffic.
     await mailer.send({
       to: recipient,
-      ...passwordResetMail({ code: '000000', ttlMinutes: 10, appName: config.appName }),
+      subject: `${appName} mail:check delivery test (${sentAt})`,
+      text: [
+        `This is a delivery test from ${appName}'s mail:check script.`,
+        '',
+        'If you received it, SMTP delivery works.',
+        'It contains no code and requires no action.',
+      ].join('\n'),
+      html: [
+        `<p>This is a delivery test from ${appName}'s <code>mail:check</code> script.</p>`,
+        '<p>If you received it, SMTP delivery works. It contains no code and requires no action.</p>',
+      ].join('\n'),
     });
     console.log(`mail:check send: OK → ${recipient}`);
   } catch (error) {

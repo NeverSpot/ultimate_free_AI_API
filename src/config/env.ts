@@ -176,15 +176,19 @@ export function loadConfig(raw: NodeJS.ProcessEnv): Config {
     problems.push('GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET must be set together');
   }
 
+  // A username without a password (or the reverse) is always a mistake, in every
+  // environment: nodemailer then connects anonymously, `verify()` reports OK, and
+  // the first real send fails with a 5xx after the app already looked healthy.
+  if (mailTransport === 'smtp' && (smtpUser === undefined) !== (smtpPass === undefined)) {
+    problems.push('SMTP_USER and SMTP_PASS must be set together');
+  }
+
   if (nodeEnv === 'production') {
     if (mailTransport === 'console') {
       problems.push('MAIL_TRANSPORT must be smtp or resend in production');
     }
     if (mailTransport === 'smtp' && smtpHost === undefined) {
       problems.push('SMTP_HOST is required when MAIL_TRANSPORT=smtp');
-    }
-    if (mailTransport === 'smtp' && (smtpUser === undefined) !== (smtpPass === undefined)) {
-      problems.push('SMTP_USER and SMTP_PASS must be set together');
     }
     if (mailTransport === 'resend' && resendApiKey === undefined) {
       problems.push('RESEND_API_KEY is required when MAIL_TRANSPORT=resend');
