@@ -11,6 +11,7 @@
   --color-slate-900: #11252a; /* panels, login card, keys card         */
   --color-slate-800: #1d363c; /* raised controls + hairlines           */
   --color-slate-700: #2e444a; /* control borders                       */
+  --color-slate-600: #415a60; /* hover borders — the 700→500 step, kept teal */
   --color-slate-500: #7c8a8e; /* focus/disabled borders + faint text   */
 
   /* ── Ink: bone family (replaces slate 100–400 text) ─────────────────── */
