@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { OpenAiCompatibleAdapter, isFreeByRule } from '../../src/providers/openai-compatible';
 import type { Credential } from '../../src/providers/types';
-import type { CanonicalRequest } from '../../src/core/types';
+import type { CanonicalChunk, CanonicalRequest } from '../../src/core/types';
 import { ProviderError } from '../../src/core/errors';
+import { mapChatFinishReason, mapStreamFinishReason } from '../../src/providers/openai-sse';
 
 const BASE_URL = 'https://api.groq.com/openai/v1';
 const cred: Credential = { id: 'cred-1', provider: 'groq', secret: 'secret-value' };
@@ -154,4 +155,194 @@ test('free-rule: unknown reports no evidence rather than "paid"', () => {
     ),
     null,
   );
+});
+
+// --- streaming -------------------------------------------------------------
+
+/** One upstream chunk as an SSE frame. */
+function streamFrame(
+  id: string,
+  delta: Record<string, unknown>,
+  finishReason: string | null,
+): string {
+  return `data: ${JSON.stringify({
+    id,
+    model: 'llama-3.3-70b',
+    created: 1_731_250_000,
+    choices: [{ index: 0, delta, finish_reason: finishReason }],
+  })}\n\n`;
+}
+
+function sseResponse(frames: string, status = 200): Response {
+  return new Response(frames, {
+    status,
+    headers: { 'content-type': 'text/event-stream' },
+  });
+}
+
+/** Two content frames then `[DONE]`: enough to prove chunks flow through the adapter. */
+const STREAM_BODY = `${streamFrame('chatcmpl-s1', { role: 'assistant', content: '' }, null)}${streamFrame(
+  'chatcmpl-s1',
+  { content: 'Hi' },
+  'stop',
+)}data: [DONE]\n\n`;
+
+async function collectChunks(iterable: AsyncIterable<CanonicalChunk>): Promise<CanonicalChunk[]> {
+  const chunks: CanonicalChunk[] = [];
+  for await (const chunk of iterable) {
+    chunks.push(chunk);
+  }
+  return chunks;
+}
+
+test('openai-compatible: stream() reports streaming support and yields canonical chunks', async () => {
+  const adapter = new OpenAiCompatibleAdapter({
+    id: 'groq',
+    baseUrl: BASE_URL,
+    fetchImpl: (async () => sseResponse(STREAM_BODY)) as typeof fetch,
+  });
+
+  assert.equal(adapter.supportsStreaming, true);
+
+  const chunks = await collectChunks(adapter.stream(makeReq(), cred));
+
+  assert.equal(chunks.length, 2);
+  assert.equal(chunks[0]?.id, 'chatcmpl-s1');
+  assert.equal(chunks[0]?.model, 'llama-3.3-70b');
+  assert.equal(chunks[0]?.delta.role, 'assistant');
+  // Streaming keeps an absent finish_reason null: it marks a non-final chunk.
+  assert.equal(chunks[0]?.finish_reason, null);
+  assert.equal(chunks[1]?.delta.content, 'Hi');
+  assert.equal(chunks[1]?.finish_reason, 'stop');
+});
+
+test('openai-compatible: stream() posts the chat body with stream_options for usage', async () => {
+  const seen: Array<{
+    url: string;
+    headers: Record<string, string>;
+    body: Record<string, unknown>;
+  }> = [];
+
+  const adapter = new OpenAiCompatibleAdapter({
+    id: 'groq',
+    baseUrl: BASE_URL,
+    extraHeaders: { 'X-Title': 'gateway' },
+    fetchImpl: (async (url: string | URL | Request, init?: RequestInit) => {
+      seen.push({
+        url: String(url),
+        headers: init?.headers as Record<string, string>,
+        body: JSON.parse(String(init?.body)) as Record<string, unknown>,
+      });
+      return sseResponse(STREAM_BODY);
+    }) as typeof fetch,
+  });
+
+  await collectChunks(adapter.stream(makeReq(), cred));
+
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0]?.url, `${BASE_URL}/chat/completions`);
+  assert.equal(seen[0]?.headers.Authorization, 'Bearer secret-value');
+  assert.equal(seen[0]?.headers['X-Title'], 'gateway');
+  assert.equal(seen[0]?.body.stream, true);
+  assert.deepEqual(seen[0]?.body.stream_options, { include_usage: true });
+  assert.deepEqual(seen[0]?.body.messages, [{ role: 'user', content: 'Hello' }]);
+  assert.equal(seen[0]?.body.model, 'llama-3.3-70b');
+});
+
+test('openai-compatible: a 400 naming stream_options retries once without the field', async () => {
+  const seen: Array<Record<string, unknown>> = [];
+
+  const adapter = new OpenAiCompatibleAdapter({
+    id: 'groq',
+    baseUrl: BASE_URL,
+    fetchImpl: (async (_url: string | URL | Request, init?: RequestInit) => {
+      seen.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+      if (seen.length === 1) {
+        return jsonResponse(
+          {
+            error: {
+              message: 'Unrecognized request argument supplied: stream_options',
+              type: 'invalid_request_error',
+            },
+          },
+          400,
+        );
+      }
+      return sseResponse(STREAM_BODY);
+    }) as typeof fetch,
+  });
+
+  const chunks = await collectChunks(adapter.stream(makeReq(), cred));
+
+  assert.equal(chunks.length, 2);
+  assert.equal(chunks[1]?.delta.content, 'Hi');
+  assert.equal(seen.length, 2);
+  assert.deepEqual(seen[0]?.stream_options, { include_usage: true });
+  assert.equal('stream_options' in (seen[1] as Record<string, unknown>), false);
+  assert.equal(seen[1]?.stream, true);
+
+  // Only the field itself moves: the retried body is otherwise the same body.
+  const { stream_options: dropped, ...firstWithout } = seen[0] as Record<string, unknown>;
+  assert.equal(dropped !== undefined, true);
+  assert.deepEqual(seen[1], firstWithout);
+});
+
+test('openai-compatible: a second stream_options 400 is not retried again', async () => {
+  let calls = 0;
+
+  const adapter = new OpenAiCompatibleAdapter({
+    id: 'groq',
+    baseUrl: BASE_URL,
+    fetchImpl: (async () => {
+      calls += 1;
+      return jsonResponse({ error: { message: 'unknown field: stream_options' } }, 400);
+    }) as typeof fetch,
+  });
+
+  await assert.rejects(
+    () => collectChunks(adapter.stream(makeReq(), cred)),
+    (error: unknown) => error instanceof ProviderError && error.status === 400,
+  );
+  assert.equal(calls, 2);
+});
+
+test('openai-compatible: a 400 unrelated to stream_options does not retry', async () => {
+  let calls = 0;
+
+  const adapter = new OpenAiCompatibleAdapter({
+    id: 'groq',
+    baseUrl: BASE_URL,
+    fetchImpl: (async () => {
+      calls += 1;
+      return jsonResponse(
+        { error: { message: 'The model `llama-9` does not exist', type: 'invalid_request_error' } },
+        400,
+      );
+    }) as typeof fetch,
+  });
+
+  await assert.rejects(
+    () => collectChunks(adapter.stream(makeReq(), cred)),
+    (error: unknown) =>
+      error instanceof ProviderError &&
+      error.status === 400 &&
+      error.message === 'The model `llama-9` does not exist',
+  );
+  assert.equal(calls, 1);
+});
+
+test('finish-reason mappers: streaming keeps an absent reason null, chat calls it an error', () => {
+  assert.equal(mapStreamFinishReason(undefined), null);
+  assert.equal(mapStreamFinishReason(null), null);
+  assert.equal(mapStreamFinishReason('stop'), 'stop');
+  assert.equal(mapStreamFinishReason('length'), 'length');
+  assert.equal(mapStreamFinishReason('content_filter'), 'content_filter');
+  assert.equal(mapStreamFinishReason('tool_calls'), 'error');
+
+  assert.equal(mapChatFinishReason(undefined), 'error');
+  assert.equal(mapChatFinishReason(null), 'error');
+  assert.equal(mapChatFinishReason('stop'), 'stop');
+  assert.equal(mapChatFinishReason('length'), 'length');
+  assert.equal(mapChatFinishReason('content_filter'), 'content_filter');
+  assert.equal(mapChatFinishReason('tool_calls'), 'error');
 });

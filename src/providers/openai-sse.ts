@@ -150,13 +150,12 @@ function frameErrorStatus(error: unknown, fallback: number): number {
 }
 
 /**
- * Local copy of the adapter's `mapFinishReason`, which is not exported there.
- * Task 2 consolidates the two when the adapters start delegating here.
+ * Map an upstream `finish_reason` for one streamed frame.
  *
- * Streaming adds one case the non-streaming mapper does not need: an absent
- * `finish_reason` means "not the last chunk yet" and must stay `null`, not `error`.
+ * An absent reason is not a failure in a stream: every chunk but the last omits it,
+ * so `null` survives and means "not finished yet".
  */
-function mapFinishReason(reason: string | null | undefined): FinishReason | null {
+export function mapStreamFinishReason(reason: string | null | undefined): FinishReason | null {
   switch (reason) {
     case 'stop':
       return 'stop';
@@ -170,6 +169,15 @@ function mapFinishReason(reason: string | null | undefined): FinishReason | null
     default:
       return 'error';
   }
+}
+
+/**
+ * The non-streaming reading of the same field, shared with the adapters so the two
+ * paths cannot drift: a finished completion with no `finish_reason` is malformed, so
+ * an absent or unknown value is `error`, exactly as `chat()` has always reported it.
+ */
+export function mapChatFinishReason(reason: string | null | undefined): FinishReason {
+  return mapStreamFinishReason(reason) ?? 'error';
 }
 
 function mapRole(role: string | undefined): Role | undefined {
@@ -430,7 +438,7 @@ export async function* streamOpenAiChat(opts: OpenAiSseOptions): AsyncIterable<C
           model: typeof payload.model === 'string' ? payload.model : '',
           created: typeof payload.created === 'number' ? payload.created : nowSeconds(),
           delta,
-          finish_reason: mapFinishReason(choice.finish_reason),
+          finish_reason: mapStreamFinishReason(choice.finish_reason),
         };
         if (payload.usage !== undefined) {
           chunk.usage = mapUsage(payload.usage);

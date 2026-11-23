@@ -1,15 +1,10 @@
 import { newRequestId } from '../core/ids';
-import type {
-  CanonicalChunk,
-  CanonicalRequest,
-  CanonicalResponse,
-  FinishReason,
-  Usage,
-} from '../core/types';
+import type { CanonicalChunk, CanonicalRequest, CanonicalResponse, Usage } from '../core/types';
 import type { Credential, ModelInfo, ProviderAdapter, ProviderId } from './types';
 import { ProviderError } from '../core/errors';
 import { ERROR_PROFILES, classifyStatus, parseErrorBody } from '../resilience/classify';
 import type { FreeModelRule } from './catalog';
+import { mapChatFinishReason, streamOpenAiChat } from './openai-sse';
 
 /**
  * One adapter for every provider that speaks the OpenAI `/chat/completions` dialect.
@@ -126,23 +121,10 @@ function isAbortError(error: unknown): boolean {
   );
 }
 
-function mapFinishReason(reason: string | null | undefined): FinishReason {
-  switch (reason) {
-    case 'stop':
-      return 'stop';
-    case 'length':
-      return 'length';
-    case 'content_filter':
-      return 'content_filter';
-    default:
-      return 'error';
-  }
-}
-
 /** OpenAI-compatible adapter parameterised by provider id, host and free rule. */
 export class OpenAiCompatibleAdapter implements ProviderAdapter {
   readonly id: ProviderId;
-  readonly supportsStreaming = false;
+  readonly supportsStreaming = true;
 
   private readonly baseUrl: string;
   private readonly freeRule: FreeModelRule;
@@ -195,6 +177,24 @@ export class OpenAiCompatibleAdapter implements ProviderAdapter {
     });
   }
 
+  /**
+   * The one request body both paths send: `chat()` and `stream()` differ only in the
+   * `stream` flag, so building it twice would let the two drift apart.
+   */
+  private requestBody(req: CanonicalRequest, stream: boolean): Record<string, unknown> {
+    return {
+      model: req.model ?? '',
+      messages: req.messages.map((m) => ({ role: m.role, content: m.content })),
+      temperature: req.temperature,
+      top_p: req.top_p,
+      max_tokens: req.max_tokens,
+      stop: req.stop,
+      response_format: req.response_format,
+      stream,
+      user: req.user,
+    };
+  }
+
   async chat(
     req: CanonicalRequest,
     cred: Credential,
@@ -205,17 +205,7 @@ export class OpenAiCompatibleAdapter implements ProviderAdapter {
       throw new ProviderError('timeout', 'Request aborted by caller', { provider: this.id });
     }
 
-    const body = {
-      model: req.model ?? '',
-      messages: req.messages.map((m) => ({ role: m.role, content: m.content })),
-      temperature: req.temperature,
-      top_p: req.top_p,
-      max_tokens: req.max_tokens,
-      stop: req.stop,
-      response_format: req.response_format,
-      stream: false,
-      user: req.user,
-    };
+    const body = this.requestBody(req, false);
 
     const response = await this.send(`${this.baseUrl}/chat/completions`, {
       method: 'POST',
@@ -269,23 +259,62 @@ export class OpenAiCompatibleAdapter implements ProviderAdapter {
             role: (choice.message.role as 'system' | 'user' | 'assistant') ?? 'assistant',
             content: choice.message.content ?? null,
           },
-          finish_reason: mapFinishReason(choice.finish_reason),
+          finish_reason: mapChatFinishReason(choice.finish_reason),
         },
       ],
       usage,
     };
   }
 
+  /**
+   * Stream a chat completion by delegating to the shared OpenAI-dialect reader.
+   *
+   * What this adapter owns is only what it sends: the same URL, headers and body as
+   * `chat()`, plus `stream` and `stream_options`. Everything that comes back — framing,
+   * chunk mapping, idle timeout, abort and error classification — belongs to the reader.
+   */
   async *stream(
-    _req: CanonicalRequest,
-    _cred: Credential,
-    _signal?: AbortSignal,
+    req: CanonicalRequest,
+    cred: Credential,
+    signal?: AbortSignal,
   ): AsyncIterable<CanonicalChunk> {
-    throw new ProviderError('unsupported', `Streaming not supported by the ${this.id} adapter`, {
-      provider: this.id,
+    this.guard();
+
+    const body = { ...this.requestBody(req, true), stream_options: { include_usage: true } };
+    // The retry body must differ by exactly one field, so it is serialised here rather
+    // than rebuilt from the request a second time.
+    const withoutStreamOptions = JSON.stringify(this.requestBody(req, true));
+    let streamOptionsRejected = false;
+
+    /**
+     * `stream_options` is optional in the dialect but not universal, and a provider that
+     * rejects it answers 400. The reader classifies that failure like any other, but only
+     * this layer knows the field is optional, so the one retry lives here.
+     */
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const response = await this.fetchImpl(input, init);
+      if (streamOptionsRejected || response.status !== 400) {
+        return response;
+      }
+      const text = await response
+        .clone()
+        .text()
+        .catch(() => '');
+      if (!text.includes('stream_options')) {
+        return response;
+      }
+      streamOptionsRejected = true;
+      return this.fetchImpl(input, { ...init, body: withoutStreamOptions });
+    };
+
+    yield* streamOpenAiChat({
+      url: `${this.baseUrl}/chat/completions`,
+      headers: this.headers(cred, true),
+      body,
+      fetchImpl,
+      providerId: this.id,
+      signal,
     });
-    // Unreachable yield to satisfy require-yield.
-    yield undefined as never;
   }
 
   async listModels(cred: Credential): Promise<ModelInfo[]> {
