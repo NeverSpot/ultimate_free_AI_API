@@ -1,0 +1,18 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+test('mail:check is registered as an npm script', () => {
+  const pkg = JSON.parse(readFileSync(join(process.cwd(), 'package.json'), 'utf8')) as {
+    scripts?: Record<string, string>;
+  };
+  assert.match(String(pkg.scripts?.['mail:check']), /scripts\/mail-check\.ts/);
+});
+
+test('the script loads config, verifies, and exits non-zero on failure', () => {
+  const source = readFileSync(join(process.cwd(), 'scripts/mail-check.ts'), 'utf8');
+  assert.match(source, /loadConfig\(process\.env\)/);
+  assert.match(source, /await mailer\.verify\(\)/);
+  assert.match(source, /process\.exit\(1\)/);
+});

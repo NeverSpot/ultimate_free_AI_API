@@ -9,6 +9,7 @@
     "build": "tsc -p tsconfig.build.json && node scripts/copy-assets.mjs",
     "start": "node --env-file-if-exists=.env dist/index.js",
     "smoke": "node --env-file-if-exists=.env --import tsx scripts/smoke.ts",
+    "mail:check": "node --env-file-if-exists=.env --import tsx scripts/mail-check.ts",
     "registry:list": "node --env-file-if-exists=.env --import tsx scripts/registry-list.ts",
     "registry:sync": "node --env-file-if-exists=.env --import tsx scripts/registry-sync.ts",
     "db:migrate": "node --env-file-if-exists=.env --import tsx src/db/migrate.ts",
