@@ -297,3 +297,34 @@ test('sse: the request is a JSON POST that accepts text/event-stream', async () 
   const sentBody = JSON.parse(String(seenInit?.body)) as { stream?: boolean };
   assert.equal(sentBody.stream, true);
 });
+
+test('sse: aborting between two chunks of one read batch delivers nothing further', async () => {
+  const controller = new AbortController();
+  // One read carries three frames: without a per-frame abort check the reader
+  // would hand the caller the remaining tokens after they are already gone.
+  const body = singleReadStream([
+    bytes(
+      `${chunkBody('chatcmpl-j', 'one')}${chunkBody('chatcmpl-j', 'two')}${chunkBody('chatcmpl-j', 'three')}`,
+    ),
+  ]);
+
+  const iterator = streamOpenAiChat({
+    ...baseOptions(body),
+    signal: controller.signal,
+  })[Symbol.asyncIterator]();
+
+  const first = await iterator.next();
+  assert.equal(first.value?.delta.content, 'one');
+
+  controller.abort();
+
+  await assert.rejects(
+    () => iterator.next(),
+    (error: unknown) =>
+      error instanceof ProviderError && error.kind === 'timeout' && error.status === 499,
+  );
+
+  // The generator is done: no 'two' or 'three' may still be sitting in the queue.
+  const afterAbort = await iterator.next();
+  assert.equal(afterAbort.done, true);
+});

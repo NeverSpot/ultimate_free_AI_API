@@ -88,6 +88,15 @@ function isAbortError(error: unknown): boolean {
   );
 }
 
+/**
+ * Read `aborted` through a call: TypeScript narrows `signal.aborted` to the false branch
+ * after the generator's pre-flight check and cannot see that an abort can land while the
+ * generator is suspended at a `yield`, so a direct `=== true` there fails to compile.
+ */
+function isAborted(signal: AbortSignal | undefined): boolean {
+  return signal?.aborted === true;
+}
+
 function abortError(providerId: string, cause?: unknown): ProviderError {
   return new ProviderError('timeout', 'Client disconnected', {
     status: CLIENT_ABORT_STATUS,
@@ -362,6 +371,15 @@ export async function* streamOpenAiChat(opts: OpenAiSseOptions): AsyncIterable<C
       }
 
       for (const frame of split.frames) {
+        // One read commonly carries several tokens; a disconnect must not deliver
+        // the frames already sitting in the buffer after the caller is gone.
+        // `isAborted` is used rather than a direct comparison because TypeScript
+        // remembers the false branch of the pre-flight check and cannot see that an
+        // abort can land while the generator is suspended at a `yield`.
+        if (isAborted(opts.signal)) {
+          throw abortError(providerId);
+        }
+
         const data = frameData(frame);
         if (data === undefined || data.trim() === '') {
           continue;
