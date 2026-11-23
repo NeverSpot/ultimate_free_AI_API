@@ -2,7 +2,8 @@
 
 The API ships with `MAIL_TRANSPORT=console`, which writes the password-reset code to the server
 log and nowhere else. Turning on real delivery is a configuration change plus DNS work; this
-runbook is the whole procedure. It is the same on a laptop, on the deploy box and in CI.
+runbook is the whole procedure. It is the same on a laptop and on the deploy box. It is not a
+CI step: `npm run mail:check` opens a network connection, so offline CI cannot run it.
 
 The canonical place to mention this is the mail block of `.env.example`:
 
@@ -39,7 +40,7 @@ SMTP_PASS=your-smtp-password
 
 | Provider | `MAIL_TRANSPORT` | Endpoint | Auth | Notes |
 | --- | --- | --- | --- | --- |
-| Resend | `resend` | HTTPS API, no SMTP | `RESEND_API_KEY` | Verify your sending domain in the dashboard first; the API key is the whole config. |
+| Resend | `resend` | HTTPS API, no SMTP | `RESEND_API_KEY` | Verify your sending domain in the dashboard first. `mail:check` only confirms the key is **present** for this transport and makes no network call, so a revoked key still reports OK — use `mail:check -- you@example.com` to prove delivery. |
 | Generic SMTP mailbox (Brevo, Postmark, Mailgun, Fastmail, ...) | `smtp` | `smtp.<provider>.tld:587` STARTTLS | `SMTP_USER` / `SMTP_PASS` | 465 with `SMTP_SECURE=true` also works. Pick the provider that signs your domain. |
 | Gmail | `smtp` | `smtp.gmail.com:587` | app password | The account password will not work: turn on 2FA, then create an app password. Low volume only. |
 | Mailpit (local) | `smtp` | `127.0.0.1:1025`, no TLS | none | Captures mail in-process for tests. Never use it outside development. |
@@ -58,7 +59,9 @@ proof that inbox placement is solved.
 
 ## Verify before switching
 
-Two commands, both safe to run as a deploy gate (they exit non-zero on failure).
+Two commands. For `smtp` both are safe as a deploy gate, because `verify` opens a real
+connection and exits non-zero when it fails. For `resend`, only the send form proves anything:
+its `verify` makes no network call, so it cannot fail on a bad key.
 
 Console config, checking the wiring only:
 
@@ -73,14 +76,16 @@ mail:check verify: OK
 mail:check send: skipped (pass a recipient: npm run mail:check -- you@example.com)
 ```
 
-SMTP config against the local catcher, verifying and then sending a real message:
+SMTP config against the local catcher, verifying and then sending a real message. The SMTP
+variables must be in the environment for this to print `transport=smtp`:
 
 ```bash
-npm run mail:check -- you@example.com
+MAIL_TRANSPORT=smtp SMTP_HOST=127.0.0.1 SMTP_PORT=1025 SMTP_SECURE=false SMTP_USER= SMTP_PASS= \
+  MAIL_FROM="Ultimate Free AI <no-reply@example.com>" npm run mail:check -- you@example.com
 ```
 
 ```text
-mail:check transport=smtp from=Ultimate Free AI <no-reply@localhost>
+mail:check transport=smtp from=Ultimate Free AI <no-reply@example.com>
 mail:check verify: OK
 mail:check send: OK → you@example.com
 ```
@@ -97,11 +102,13 @@ docker compose --profile mail up -d mailpit
 Where the compose profile is not usable, the equivalent one-liner is:
 
 ```bash
-docker run --rm -p 1025:1025 -p 8025:8025 axllent/mailpit
+docker run --rm -p 127.0.0.1:1025:1025 -p 127.0.0.1:8025:8025 axllent/mailpit:v1.21
 ```
 
-Note that a plain `docker run` still needs a Docker daemon; it is not a daemon-free option, and
-the compose profile remains the supported path on the deploy box. The web UI is at
+Both bind to `127.0.0.1` deliberately. The catcher keeps reset codes in the clear and its API is
+unauthenticated, so it must never be published on a public interface — do not widen these mappings
+on the deploy box. Note that a plain `docker run` still needs a Docker daemon; it is not a
+daemon-free option, and the compose profile remains the supported path. The web UI is at
 <http://localhost:8025>.
 
 Point the app at the catcher:

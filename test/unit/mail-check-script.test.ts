@@ -3,6 +3,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+/**
+ * These assert SOURCE TEXT, not behaviour: they would still pass against a script that is
+ * broken at runtime. That is a deliberate trade - the real behaviour is proved by running
+ * `npm run mail:check` against a live catcher, which needs a network and so cannot run here.
+ */
 test('mail:check is registered as an npm script', () => {
   const pkg = JSON.parse(readFileSync(join(process.cwd(), 'package.json'), 'utf8')) as {
     scripts?: Record<string, string>;

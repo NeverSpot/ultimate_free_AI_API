@@ -36,12 +36,15 @@ services:
 
   # Local mail catcher. Start with: docker compose --profile mail up -d mailpit
   # SMTP on 1025, browser UI on http://localhost:8025. Never enabled by default.
+  # Bound to loopback on purpose: the catcher stores reset codes in the clear and
+  # its API has no authentication, so it must not be reachable from the network.
+  # Every other service here is loopback-bound too; nginx is the only ingress.
   mailpit:
     image: axllent/mailpit:v1.21
     profiles: ['mail']
     ports:
-      - '1025:1025'
-      - '8025:8025'
+      - '127.0.0.1:1025:1025'
+      - '127.0.0.1:8025:8025'
 
   # One-shot schema migration. `src/index.ts` never migrates on boot, so without
   # this the gateway starts against an empty database and every auth/key route 500s.
