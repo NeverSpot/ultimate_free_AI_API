@@ -11,6 +11,7 @@ import { createOAuthAccountModel } from './models/oauth-account';
 import { createMailer } from './lib/mailer';
 import { createUsageModel } from './models/usage';
 import { AccountingStore } from './telemetry/store';
+import { createLedgerClient } from './limits/redis';
 import { MockProviderAdapter } from './providers/mock';
 import { defaultAdapters } from './providers/defaults';
 import type { Credential } from './providers/types';
@@ -71,6 +72,12 @@ async function main(): Promise<void> {
     findUserByGatewayKey: (hash) => userStore.findByGatewayApiKeyHash(hash),
   });
 
+  // Redis is optional, and the switch is purely data-driven: with REDIS_URL set the
+  // ledger/budget/breaker run against that server, so limits are actually enforced;
+  // without it the router keeps its hermetic pass-through fallback.
+  const redisUrl = process.env.REDIS_URL?.trim() ?? '';
+  const redisClient = redisUrl === '' ? undefined : createLedgerClient(redisUrl);
+
   const app = buildServer({
     config,
     provider,
@@ -90,11 +97,25 @@ async function main(): Promise<void> {
     oauthAccounts,
     mailer,
     gatewayKeyAuth,
+    ...(redisClient === undefined
+      ? {}
+      : {
+          ledgerClient: redisClient,
+          breakerClient: redisClient,
+          // Redis is the fatal dependency: admitting traffic without a ledger
+          // over-serves the pool, so `/healthz` must answer 503 when it is down.
+          probes: {
+            redis: async (): Promise<'ok' | 'down'> =>
+              (await redisClient.ping?.()) === 'PONG' ? 'ok' : 'down',
+          },
+        }),
   });
 
   const shutdown = async (signal: string): Promise<void> => {
     app.log.info({ signal }, 'shutting down');
     await app.close();
+    // The router only auto-closes a client it created itself; this one is ours.
+    redisClient?.disconnect();
     await accountingStore.close();
     await db.close();
     process.exit(0);

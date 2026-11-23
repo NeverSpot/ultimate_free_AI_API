@@ -33,6 +33,8 @@ import type { PasswordResetModel } from '../models/password-reset';
 import type { AuthRateLimitModel } from '../models/auth-rate-limit';
 import type { OrganizationModel } from '../models/organization';
 import type { Parking, ParkingStatus } from '../resilience/parking';
+import type { LedgerClient } from '../limits/redis';
+import type { BreakerClient } from '../resilience/breaker';
 
 /**
  * Paths the session hook lets through untouched.
@@ -67,6 +69,14 @@ function isPublicAuthPath(path: string): boolean {
 
 export interface ServerDeps {
   config: Config;
+  /**
+   * Redis-backed ledger and breaker. Supplying both makes rate limits, budgets and
+   * per-credential breakers real; leaving them out keeps `buildRouterRuntime` on its
+   * hermetic pass-through fallback, which is right for unit tests and means the live
+   * server enforces nothing. `index.ts` supplies them when `REDIS_URL` is set.
+   */
+  ledgerClient?: LedgerClient;
+  breakerClient?: BreakerClient;
   /** Block 3 swaps the real adapter in; routes never change. */
   provider: ProviderAdapter;
   /**
