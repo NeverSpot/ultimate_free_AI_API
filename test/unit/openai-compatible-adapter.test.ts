@@ -331,6 +331,60 @@ test('openai-compatible: a 400 unrelated to stream_options does not retry', asyn
   assert.equal(calls, 1);
 });
 
+test('openai-compatible: a 400 naming include_usage retries once without the field', async () => {
+  // Some providers reject the nested option rather than the field itself.
+  const seen: Array<Record<string, unknown>> = [];
+
+  const adapter = new OpenAiCompatibleAdapter({
+    id: 'groq',
+    baseUrl: BASE_URL,
+    fetchImpl: (async (_url: string | URL | Request, init?: RequestInit) => {
+      seen.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+      if (seen.length === 1) {
+        return jsonResponse(
+          { error: { message: 'Invalid parameter: include_usage is not supported' } },
+          400,
+        );
+      }
+      return sseResponse(STREAM_BODY);
+    }) as typeof fetch,
+  });
+
+  const chunks = await collectChunks(adapter.stream(makeReq(), cred));
+
+  assert.equal(seen.length, 2);
+  assert.deepEqual(seen[0]?.stream_options, { include_usage: true });
+  assert.equal('stream_options' in (seen[1] as Record<string, unknown>), false);
+  assert.equal(chunks.length, 2);
+  assert.equal(chunks[1]?.delta.content, 'Hi');
+});
+
+test('openai-compatible: stream() rejects a 200 JSON body as an upstream 502', async () => {
+  // A provider that ignores `stream: true` answers a whole completion; treating it
+  // as an empty stream would report an empty assistant message as a success.
+  const adapter = new OpenAiCompatibleAdapter({
+    id: 'groq',
+    baseUrl: BASE_URL,
+    fetchImpl: (async () =>
+      jsonResponse({
+        id: 'chatcmpl-json',
+        model: 'llama-3.3-70b',
+        choices: [
+          { index: 0, message: { role: 'assistant', content: 'Hi' }, finish_reason: 'stop' },
+        ],
+      })) as typeof fetch,
+  });
+
+  await assert.rejects(
+    () => collectChunks(adapter.stream(makeReq(), cred)),
+    (error: unknown) =>
+      error instanceof ProviderError &&
+      error.kind === 'upstream' &&
+      error.status === 502 &&
+      error.message === 'Upstream did not return an event stream',
+  );
+});
+
 test('finish-reason mappers: streaming keeps an absent reason null, chat calls it an error', () => {
   assert.equal(mapStreamFinishReason(undefined), null);
   assert.equal(mapStreamFinishReason(null), null);

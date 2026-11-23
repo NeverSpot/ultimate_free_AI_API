@@ -24,6 +24,9 @@ const CLIENT_ABORT_STATUS = 499;
 /** Status used when an upstream stream simply stops producing bytes. */
 const IDLE_TIMEOUT_STATUS = 504;
 
+/** Status used when a 2xx body turns out not to be an event stream at all. */
+const NOT_A_STREAM_STATUS = 502;
+
 const STREAM_REQUEST_HEADERS: Record<string, string> = {
   'Content-Type': 'application/json',
   Accept: 'text/event-stream',
@@ -108,6 +111,18 @@ function abortError(providerId: string, cause?: unknown): ProviderError {
 function idleError(idleTimeoutMs: number, providerId: string): ProviderError {
   return new ProviderError('timeout', `Upstream stream idle for ${idleTimeoutMs}ms`, {
     status: IDLE_TIMEOUT_STATUS,
+    provider: providerId,
+  });
+}
+
+/**
+ * A 2xx that is not an event stream: an HTML interstitial, or a provider that ignored
+ * `stream: true` and answered one JSON completion. Both would otherwise read as a
+ * stream with no frames and finish as an empty, "successful" completion.
+ */
+function nonEventStreamError(providerId: string): ProviderError {
+  return new ProviderError('upstream', 'Upstream did not return an event stream', {
+    status: NOT_A_STREAM_STATUS,
     provider: providerId,
   });
 }
@@ -322,6 +337,15 @@ async function openStream(opts: OpenAiSseOptions): Promise<Response> {
     throw classifyStreamFailure(response.status, text, response.headers, opts.providerId);
   }
 
+  // The request asked for `text/event-stream`, so any other content type on a 2xx is
+  // evidence the upstream answered something else. Only evidence when present: some
+  // providers omit the header and stream correctly, so its absence proves nothing.
+  const contentType = response.headers.get('content-type');
+  if (contentType !== null && !contentType.toLowerCase().includes('text/event-stream')) {
+    await response.body?.cancel().catch(() => undefined);
+    throw nonEventStreamError(opts.providerId);
+  }
+
   return response;
 }
 
@@ -356,6 +380,10 @@ export async function* streamOpenAiChat(opts: OpenAiSseOptions): AsyncIterable<C
   let buffer = '';
   let finished = false;
   let fallbackId: string | undefined;
+  /** The finish chunk waiting for a usage trailer; see the hold below. */
+  let pending: CanonicalChunk | undefined;
+  /** Whether any `data:` line arrived: a 2xx with none was never an event stream. */
+  let sawDataFrame = false;
 
   try {
     while (!finished) {
@@ -392,6 +420,7 @@ export async function* streamOpenAiChat(opts: OpenAiSseOptions): AsyncIterable<C
         if (data === undefined || data.trim() === '') {
           continue;
         }
+        sawDataFrame = true;
         if (data.trim() === '[DONE]') {
           finished = true;
           break;
@@ -407,7 +436,9 @@ export async function* streamOpenAiChat(opts: OpenAiSseOptions): AsyncIterable<C
           });
         }
 
-        if (payload.error !== undefined) {
+        // Gateways commonly serialise an optional field as `null`; presence alone is
+        // not a failure, only a non-null error is.
+        if (payload.error !== undefined && payload.error !== null) {
           throw classifyStreamFailure(
             frameErrorStatus(payload.error, response.status),
             JSON.stringify({ error: payload.error }),
@@ -416,8 +447,21 @@ export async function* streamOpenAiChat(opts: OpenAiSseOptions): AsyncIterable<C
           );
         }
 
+        // `usage: null` is a common way to say "not included"; treat it as absent.
+        const usage =
+          payload.usage !== undefined && payload.usage !== null
+            ? mapUsage(payload.usage)
+            : undefined;
+
         const choice = payload.choices?.[0];
         if (choice === undefined) {
+          // The usage trailer carries no choices, so it produces no chunk of its own:
+          // its counts belong to the final chunk still being held. With nothing held
+          // there is nothing to attach them to, and inventing a chunk would hand the
+          // caller a content-free delta it never asked for.
+          if (usage !== undefined && pending !== undefined) {
+            pending.usage = usage;
+          }
           continue;
         }
 
@@ -440,14 +484,41 @@ export async function* streamOpenAiChat(opts: OpenAiSseOptions): AsyncIterable<C
           delta,
           finish_reason: mapStreamFinishReason(choice.finish_reason),
         };
-        if (payload.usage !== undefined) {
-          chunk.usage = mapUsage(payload.usage);
+        if (usage !== undefined) {
+          chunk.usage = usage;
+        }
+
+        if (chunk.finish_reason !== null) {
+          // Hold the final chunk instead of yielding it: the frame that follows a
+          // finish_reason commonly carries the usage counts, and attaching them here
+          // is what lets the ledger record real tokens rather than zeros. Only this
+          // chunk is delayed; every content chunk still leaves as it arrives.
+          if (pending !== undefined) {
+            yield pending;
+          }
+          pending = chunk;
+          continue;
         }
 
         yield chunk;
       }
 
-      if (result.done) {
+      if (finished || result.done) {
+        // An abort that lands while the final chunk is held wins: the caller hung up,
+        // so they get the 499 and never a chunk after they are gone.
+        if (isAborted(opts.signal)) {
+          throw abortError(providerId);
+        }
+        if (pending !== undefined) {
+          const finalChunk = pending;
+          pending = undefined;
+          yield finalChunk;
+        }
+        if (!finished && !sawDataFrame) {
+          // Backstop for a body with no content-type at all: no `data:` line means no
+          // event stream, and an empty stream must never look like a success.
+          throw nonEventStreamError(providerId);
+        }
         break;
       }
     }

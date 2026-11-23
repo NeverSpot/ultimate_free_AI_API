@@ -328,3 +328,250 @@ test('sse: aborting between two chunks of one read batch delivers nothing furthe
   const afterAbort = await iterator.next();
   assert.equal(afterAbort.done, true);
 });
+
+// --- a 200 that is not an event stream --------------------------------------
+
+/** A 200 with an explicit content type; omitting it leaves the header absent. */
+function typedResponse(body: string | ReadableStream<Uint8Array>, contentType?: string): Response {
+  const headers: Record<string, string> = {};
+  if (contentType !== undefined) {
+    headers['content-type'] = contentType;
+  }
+  return new Response(body, { status: 200, headers });
+}
+
+/** Enqueue every part up front, then stay open: the upstream is still generating. */
+function openEndedStream(parts: readonly Uint8Array[]): ReadableStream<Uint8Array> {
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const part of parts) {
+        controller.enqueue(part);
+      }
+      // No close(): the connection stays open with nothing left to send.
+    },
+  });
+}
+
+const NOT_A_STREAM_MESSAGE = 'Upstream did not return an event stream';
+
+test('sse: a 200 with an HTML content type fails as an upstream 502', async () => {
+  const html = '<!doctype html><html><body>proxy interstitial</body></html>';
+
+  await assert.rejects(
+    () =>
+      collectChunks(
+        streamOpenAiChat({
+          ...baseOptions(silentStream()),
+          fetchImpl: fakeFetch(() => typedResponse(html, 'text/html; charset=utf-8')),
+        }),
+      ),
+    (error: unknown) =>
+      error instanceof ProviderError &&
+      error.kind === 'upstream' &&
+      error.status === 502 &&
+      error.provider === 'groq' &&
+      error.message === NOT_A_STREAM_MESSAGE,
+  );
+});
+
+test('sse: a 200 that answers JSON because stream: true was ignored fails as a 502', async () => {
+  // A provider that ignores `stream: true` answers a complete chat completion.
+  const completion = JSON.stringify({
+    id: 'chatcmpl-json',
+    model: 'test-model',
+    choices: [{ index: 0, message: { role: 'assistant', content: 'Hi' }, finish_reason: 'stop' }],
+  });
+
+  await assert.rejects(
+    () =>
+      collectChunks(
+        streamOpenAiChat({
+          ...baseOptions(silentStream()),
+          fetchImpl: fakeFetch(() => typedResponse(completion, 'application/json')),
+        }),
+      ),
+    (error: unknown) =>
+      error instanceof ProviderError &&
+      error.kind === 'upstream' &&
+      error.status === 502 &&
+      error.message === NOT_A_STREAM_MESSAGE,
+  );
+});
+
+test('sse: a 200 with no content type but no data: frame fails as a 502', async () => {
+  // Some providers omit the header, so its absence cannot be the test: the absence
+  // of a single `data:` line is what proves this was never an event stream.
+  await assert.rejects(
+    () =>
+      collectChunks(
+        streamOpenAiChat({
+          ...baseOptions(silentStream()),
+          fetchImpl: fakeFetch(() =>
+            typedResponse(singleReadStream([bytes('<html>not an event stream</html>')])),
+          ),
+        }),
+      ),
+    (error: unknown) =>
+      error instanceof ProviderError &&
+      error.kind === 'upstream' &&
+      error.status === 502 &&
+      error.message === NOT_A_STREAM_MESSAGE,
+  );
+});
+
+test('sse: a 200 with no content type still streams when data: frames arrive', async () => {
+  const body = singleReadStream([bytes(`${chunkBody('chatcmpl-k', 'no-header')}data: [DONE]\n\n`)]);
+
+  const chunks = await collectChunks(
+    streamOpenAiChat({
+      ...baseOptions(body),
+      fetchImpl: fakeFetch(() => typedResponse(body)),
+    }),
+  );
+
+  assert.equal(chunks.length, 1);
+  assert.equal(chunks[0]?.delta.content, 'no-header');
+});
+
+// --- frames that are not failures -------------------------------------------
+
+test('sse: a frame with "error": null does not abort a healthy stream', async () => {
+  const body = singleReadStream([
+    bytes(
+      `${chunkBody('chatcmpl-n', 'a')}${contentFrame({ error: null })}${chunkBody(
+        'chatcmpl-n',
+        'b',
+      )}data: [DONE]\n\n`,
+    ),
+  ]);
+
+  const chunks = await collectChunks(streamOpenAiChat(baseOptions(body)));
+
+  assert.equal(chunks.length, 2);
+  assert.equal(chunks[0]?.delta.content, 'a');
+  assert.equal(chunks[1]?.delta.content, 'b');
+});
+
+// --- usage carried by the standard trailer ----------------------------------
+
+/** The final chunk of a completion: content plus a set finish_reason. */
+function finishFrame(id: string, content: string): string {
+  return contentFrame({
+    id,
+    model: 'test-model',
+    created: 1_731_250_000,
+    choices: [{ index: 0, delta: { content }, finish_reason: 'stop' }],
+  });
+}
+
+/** The standard OpenAI usage trailer: no choices, only counts. */
+function usageTrailer(usage: {
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+}): string {
+  return contentFrame({
+    id: 'chatcmpl-usage',
+    model: 'test-model',
+    created: 1_731_250_000,
+    choices: [],
+    usage,
+  });
+}
+
+test('sse: usage from the trailer rides the held-back final chunk', async () => {
+  const body = singleReadStream([
+    bytes(
+      `${chunkBody('chatcmpl-u', 'Hel')}${finishFrame('chatcmpl-u', 'lo')}${usageTrailer({
+        prompt_tokens: 7,
+        completion_tokens: 2,
+        total_tokens: 9,
+      })}data: [DONE]\n\n`,
+    ),
+  ]);
+
+  const chunks = await collectChunks(streamOpenAiChat(baseOptions(body)));
+
+  assert.equal(chunks.length, 2);
+  assert.equal(chunks[0]?.delta.content, 'Hel');
+  assert.equal(chunks[0]?.finish_reason, null);
+  assert.equal(chunks[0]?.usage, undefined);
+  assert.equal(chunks[1]?.delta.content, 'lo');
+  assert.equal(chunks[1]?.finish_reason, 'stop');
+  assert.deepEqual(chunks[1]?.usage, {
+    prompt_tokens: 7,
+    completion_tokens: 2,
+    total_tokens: 9,
+    estimated: false,
+  });
+});
+
+test('sse: content chunks are not held back behind the held finish chunk', async () => {
+  const body = openEndedStream([
+    bytes(chunkBody('chatcmpl-p', 'one')),
+    bytes(chunkBody('chatcmpl-p', 'two')),
+    bytes(finishFrame('chatcmpl-p', 'three')),
+  ]);
+
+  const iterator = streamOpenAiChat({
+    ...baseOptions(body),
+    idleTimeoutMs: 60,
+  })[Symbol.asyncIterator]();
+
+  // Both content chunks arrive while the upstream is still open: only the chunk
+  // carrying the finish_reason moves.
+  const first = await iterator.next();
+  assert.equal(first.value?.delta.content, 'one');
+  const second = await iterator.next();
+  assert.equal(second.value?.delta.content, 'two');
+
+  await assert.rejects(
+    () => iterator.next(),
+    (error: unknown) => error instanceof ProviderError && error.kind === 'timeout',
+  );
+});
+
+test('sse: a usage trailer with no held finish chunk yields no extra chunk', async () => {
+  const body = singleReadStream([
+    bytes(
+      `${chunkBody('chatcmpl-q', 'only')}${usageTrailer({
+        prompt_tokens: 4,
+        completion_tokens: 1,
+        total_tokens: 5,
+      })}data: [DONE]\n\n`,
+    ),
+  ]);
+
+  const chunks = await collectChunks(streamOpenAiChat(baseOptions(body)));
+
+  assert.equal(chunks.length, 1);
+  assert.equal(chunks[0]?.delta.content, 'only');
+  assert.equal(chunks[0]?.usage, undefined);
+});
+
+test('sse: aborting while the final chunk is held delivers no further chunk', async () => {
+  const controller = new AbortController();
+  const body = openEndedStream([
+    bytes(chunkBody('chatcmpl-r', 'partial')),
+    bytes(finishFrame('chatcmpl-r', 'done')),
+  ]);
+
+  const iterator = streamOpenAiChat({
+    ...baseOptions(body),
+    signal: controller.signal,
+  })[Symbol.asyncIterator]();
+
+  const first = await iterator.next();
+  assert.equal(first.value?.delta.content, 'partial');
+
+  controller.abort();
+
+  await assert.rejects(
+    () => iterator.next(),
+    (error: unknown) =>
+      error instanceof ProviderError && error.kind === 'timeout' && error.status === 499,
+  );
+
+  const afterAbort = await iterator.next();
+  assert.equal(afterAbort.done, true);
+});

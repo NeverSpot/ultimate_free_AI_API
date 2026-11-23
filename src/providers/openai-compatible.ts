@@ -290,6 +290,10 @@ export class OpenAiCompatibleAdapter implements ProviderAdapter {
      * `stream_options` is optional in the dialect but not universal, and a provider that
      * rejects it answers 400. The reader classifies that failure like any other, but only
      * this layer knows the field is optional, so the one retry lives here.
+     *
+     * Providers name the offending parameter inconsistently — the field itself, or the
+     * nested `include_usage` it carries — so either name marks the retry as worth one
+     * attempt. Any other 400 stays a caller error and is never retried.
      */
     const fetchImpl: typeof fetch = async (input, init) => {
       const response = await this.fetchImpl(input, init);
@@ -300,7 +304,7 @@ export class OpenAiCompatibleAdapter implements ProviderAdapter {
         .clone()
         .text()
         .catch(() => '');
-      if (!text.includes('stream_options')) {
+      if (!text.includes('stream_options') && !text.includes('include_usage')) {
         return response;
       }
       streamOptionsRejected = true;
