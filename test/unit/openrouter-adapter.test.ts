@@ -3,7 +3,7 @@ import { test, describe, beforeEach } from 'node:test';
 import { OpenRouterAdapter } from '../../src/providers/openrouter';
 import type { Credential } from '../../src/providers/types';
 import { ProviderError } from '../../src/core/errors';
-import type { CanonicalRequest } from '../../src/core/types';
+import type { CanonicalChunk, CanonicalRequest } from '../../src/core/types';
 
 const NOW = 1_731_250_000_000;
 const BASE_URL = 'https://openrouter.ai/api/v1';
@@ -70,6 +70,45 @@ function makeModelListResponse(models: Array<ModelFixture>) {
       pricing: m.pricing ?? { prompt: '0', completion: '0' },
     })),
   };
+}
+
+const encoder = new TextEncoder();
+
+/** One `data:` frame of the OpenAI SSE dialect, as an upstream sends it. */
+function sseFrame(payload: Record<string, unknown>): string {
+  return `data: ${JSON.stringify(payload)}\n\n`;
+}
+
+/** A body that hands out one part per read, so frames arrive incrementally. */
+function sseStream(parts: readonly Uint8Array[]): ReadableStream<Uint8Array> {
+  let index = 0;
+  return new ReadableStream<Uint8Array>({
+    pull(controller) {
+      const part = parts[index];
+      index += 1;
+      if (part === undefined) {
+        controller.close();
+        return;
+      }
+      controller.enqueue(part);
+    },
+  });
+}
+
+/** A 200 `text/event-stream` response whose body is `body`. */
+function sseResponse(body: string): Response {
+  return new Response(sseStream([encoder.encode(body)]), {
+    status: 200,
+    headers: { 'content-type': 'text/event-stream' },
+  });
+}
+
+async function collectChunks(iterable: AsyncIterable<CanonicalChunk>): Promise<CanonicalChunk[]> {
+  const chunks: CanonicalChunk[] = [];
+  for await (const chunk of iterable) {
+    chunks.push(chunk);
+  }
+  return chunks;
 }
 
 describe('openrouter adapter', () => {
@@ -355,19 +394,80 @@ describe('openrouter adapter', () => {
     }
   });
 
-  test('openrouter adapter: stream() rejects with unsupported and yields nothing', async () => {
+  test('openrouter adapter: stream() yields chunks and sends the chat request with stream: true', async () => {
+    const sseBody = [
+      sseFrame({
+        id: 'gen-1',
+        model: 'deepseek/deepseek-v4.1-flash',
+        created: 1_750_000_000,
+        choices: [{ index: 0, delta: { role: 'assistant', content: '' }, finish_reason: null }],
+      }),
+      sseFrame({
+        id: 'gen-1',
+        model: 'deepseek/deepseek-v4.1-flash',
+        created: 1_750_000_000,
+        choices: [{ index: 0, delta: { content: 'Hello' }, finish_reason: null }],
+      }),
+      sseFrame({
+        id: 'gen-1',
+        model: 'deepseek/deepseek-v4.1-flash',
+        created: 1_750_000_000,
+        choices: [{ index: 0, delta: { content: ' there' }, finish_reason: 'stop' }],
+      }),
+      'data: [DONE]\n\n',
+    ].join('');
+    fetchMock = async (input: string | URL | Request, init?: RequestInit) => {
+      const url =
+        typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      capturedRequests.push({ url, init: init ?? {} });
+      return sseResponse(sseBody);
+    };
+    adapter = new OpenRouterAdapter({ baseUrl: BASE_URL, fetchImpl: fetchMock });
+
+    assert.equal(adapter.supportsStreaming, true);
+
+    const cred = makeCredential('cred-stream');
+    const chunks = await collectChunks(adapter.stream(makeReq({ temperature: 0.2 }), cred));
+
+    assert.deepEqual(
+      chunks.map((chunk) => chunk.delta.content),
+      ['', 'Hello', ' there'],
+    );
+    assert.equal(chunks[0]!.id, 'gen-1');
+    assert.equal(chunks[2]!.finish_reason, 'stop');
+
+    assert.equal(capturedRequests.length, 1);
+    const request = capturedRequests[0]!;
+    assert.equal(request.url, `${BASE_URL}/chat/completions`);
+    assert.equal(request.init.method, 'POST');
+    const headers = request.init.headers as Record<string, string>;
+    assert.equal(headers.Authorization, `Bearer ${cred.secret}`);
+    assert.equal(headers.Accept, 'text/event-stream');
+    // chat() sends no extra provider headers, so stream() must not invent any.
+    assert.deepEqual(Object.keys(headers).sort(), ['Accept', 'Authorization', 'Content-Type']);
+
+    const sent = JSON.parse(request.init.body as string) as Record<string, unknown>;
+    assert.equal(sent.model, 'deepseek/deepseek-v4.1-flash');
+    assert.equal(sent.temperature, 0.2);
+    assert.deepEqual(sent.messages, [{ role: 'user', content: 'Hello' }]);
+    assert.equal(sent.stream, true);
+    assert.equal('stream_options' in sent, false);
+  });
+
+  test('openrouter adapter: stream() classifies a 401 exactly like chat()', async () => {
+    const errorBody = { error: { message: 'No auth credentials found', code: 401 } };
+    fetchMock = async () => new Response(JSON.stringify(errorBody), { status: 401 });
+    adapter = new OpenRouterAdapter({ baseUrl: BASE_URL, fetchImpl: fetchMock });
+
     try {
-      for await (const _chunk of adapter.stream(makeReq(), makeCredential())) {
-        assert.fail('Should not yield');
-      }
+      await collectChunks(adapter.stream(makeReq(), makeCredential()));
       assert.fail('Expected ProviderError');
     } catch (err) {
       assert.ok(err instanceof ProviderError);
-      assert.equal(err.kind, 'unsupported');
+      assert.equal(err.kind, 'auth');
+      assert.equal(err.status, 401);
       assert.equal(err.provider, 'openrouter');
-      assert.match(err.message, /streaming not supported/i);
     }
-    assert.equal(adapter.supportsStreaming, false);
   });
 
   test('openrouter adapter: listModels maps id, provider and context_window', async () => {

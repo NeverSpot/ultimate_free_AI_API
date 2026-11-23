@@ -1,14 +1,9 @@
 import { newRequestId } from '../core/ids';
-import type {
-  CanonicalChunk,
-  CanonicalRequest,
-  CanonicalResponse,
-  FinishReason,
-  Usage,
-} from '../core/types';
+import type { CanonicalChunk, CanonicalRequest, CanonicalResponse, Usage } from '../core/types';
 import type { Credential, ModelInfo, ProviderAdapter, ProviderId } from './types';
 import { ProviderError } from '../core/errors';
 import { ERROR_PROFILES, classifyStatus, parseErrorBody } from '../resilience/classify';
+import { mapChatFinishReason, streamOpenAiChat } from './openai-sse';
 
 const DEFAULT_BASE_URL = 'https://integrate.api.nvidia.com/v1';
 
@@ -86,7 +81,7 @@ function isNvidiaFreeChatModel(id: string, baseUrl: string): boolean | null {
 /** NVIDIA NIM provider adapter (OpenAI-compatible). */
 export class NvidiaNimAdapter implements ProviderAdapter {
   readonly id: ProviderId = 'nvidia';
-  readonly supportsStreaming = false;
+  readonly supportsStreaming = true;
 
   private readonly baseUrl: string;
   private readonly fetchImpl: typeof fetch;
@@ -115,17 +110,12 @@ export class NvidiaNimAdapter implements ProviderAdapter {
     };
   }
 
-  private mapFinishReason(reason: string | null): FinishReason {
-    switch (reason) {
-      case 'stop':
-        return 'stop';
-      case 'length':
-        return 'length';
-      case 'content_filter':
-        return 'content_filter';
-      default:
-        return 'error';
-    }
+  /** The headers both paths send; the reader adds `Accept` itself. */
+  private headers(cred: Credential): Record<string, string> {
+    return {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${cred.secret}`,
+    };
   }
 
   async chat(
@@ -143,10 +133,7 @@ export class NvidiaNimAdapter implements ProviderAdapter {
 
     const response = await this.fetchImpl(`${this.baseUrl}/chat/completions`, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${cred.secret}`,
-      },
+      headers: this.headers(cred),
       body: JSON.stringify(body),
       signal,
     });
@@ -204,23 +191,32 @@ export class NvidiaNimAdapter implements ProviderAdapter {
             role: choice.message.role as 'system' | 'user' | 'assistant',
             content: choice.message.content,
           },
-          finish_reason: this.mapFinishReason(choice.finish_reason),
+          finish_reason: mapChatFinishReason(choice.finish_reason),
         },
       ],
       usage,
     };
   }
 
+  /**
+   * Stream a chat completion through the shared OpenAI-dialect reader.
+   *
+   * The reader owns the POST, framing, abort and error classification; this adapter
+   * contributes only what `chat()` sends, with `stream` hard-set to `true`.
+   */
   async *stream(
-    _req: CanonicalRequest,
-    _cred: Credential,
-    _signal?: AbortSignal,
+    req: CanonicalRequest,
+    cred: Credential,
+    signal?: AbortSignal,
   ): AsyncIterable<CanonicalChunk> {
-    throw new ProviderError('unsupported', 'Streaming not supported by NVIDIA NIM adapter', {
-      provider: this.id,
+    yield* streamOpenAiChat({
+      url: `${this.baseUrl}/chat/completions`,
+      headers: this.headers(cred),
+      body: { ...this.buildRequestBody(req), stream: true },
+      fetchImpl: this.fetchImpl,
+      providerId: this.id,
+      signal,
     });
-    // Unreachable yield to satisfy require-yield
-    yield undefined as never;
   }
 
   async listModels(cred: Credential): Promise<ModelInfo[]> {
