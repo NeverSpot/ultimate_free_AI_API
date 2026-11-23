@@ -88,15 +88,16 @@ const TABS: ReadonlyArray<{ key: TabKey; label: string }> = [
 ];
 
 /**
- * The message a field owns, printed under that field. It carries the id the
- * control points at with aria-describedby, so it is read with the field.
+ * The message a field owns, printed under that field. The element carrying the
+ * id is always in the document, so aria-describedby has a target and the live
+ * region exists before the text arrives: inserting the message is the change
+ * that gets announced, not the insertion of the region itself.
  */
 function FieldError({ id, message }: { id: string; message?: string }) {
-  if (!message) return null;
   return (
-    <p id={id} className={`${ALERT_ERROR} mt-1 px-3 py-2`}>
-      {message}
-    </p>
+    <div id={id} aria-live="polite">
+      {message ? <p className={`${ALERT_ERROR} mt-1 px-3 py-2`}>{message}</p> : null}
+    </div>
   );
 }
 
@@ -154,8 +155,11 @@ function LoginPageInner() {
   const [busy, setBusy] = useState<null | 'signin' | 'register' | 'verify' | 'resend'>(null);
   const loading = busy !== null;
 
-  // Validation messages, one slot per field.
+  // Validation messages, one slot per field. `focusRequest` carries the field
+  // that a failed submit wants focused once the messages are on screen.
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<FieldKey, string>>>({});
+  const [focusRequest, setFocusRequest] = useState(0);
+  const focusTarget = useRef<FieldKey | null>(null);
 
   const oauthError = searchParams.get('error');
 
@@ -173,6 +177,16 @@ function LoginPageInner() {
       .then((data) => setProviders(data.providers))
       .catch(() => setProviders([]));
   }, []);
+
+  // Focusing from the submit handler would run before React commits the
+  // message node and the input's aria-describedby, so the field would take
+  // focus with nothing to read. The effect runs after that commit.
+  useEffect(() => {
+    if (!focusRequest) return;
+    const key = focusTarget.current;
+    focusTarget.current = null;
+    if (key) document.getElementById(FIELD_IDS[key].input)?.focus();
+  }, [focusRequest]);
 
   // Resend countdown. The interval lives in the effect, so it stops on unmount.
   useEffect(() => {
@@ -195,12 +209,13 @@ function LoginPageInner() {
     });
   }
 
-  /** Print the message under its own field and put the cursor on that field. */
+  /** Print the message under its own field and queue the cursor for that field. */
   function failField(key: FieldKey, message: string) {
     const next: Partial<Record<FieldKey, string>> = {};
     next[key] = message;
     setFieldErrors(next);
-    document.getElementById(FIELD_IDS[key].input)?.focus();
+    focusTarget.current = key;
+    setFocusRequest((n) => n + 1);
   }
 
   function selectTab(next: TabKey, moveFocus = false) {
