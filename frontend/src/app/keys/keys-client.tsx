@@ -738,6 +738,11 @@ export default function KeysPage() {
                         const status = providerStatus(providerKeys, healthFor(provider));
                         const rowError = rowErrors[provider.id];
                         const errorId = `provider-key-${provider.id}-error`;
+                        // A provider that also needs a server env var says so first, so
+                        // clipping the line can never hide the warning behind the pitch.
+                        const note = provider.requiresEnv
+                          ? `Needs ${provider.requiresEnv}. ${provider.freeNote}`
+                          : provider.freeNote;
 
                         return (
                           <li
@@ -745,10 +750,32 @@ export default function KeysPage() {
                             data-testid={`provider-row-${provider.id}`}
                             className="border-b border-slate-800/60"
                           >
-                            <div className="grid gap-x-4 gap-y-3 py-4 sm:min-h-14 sm:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1.6fr)_auto] sm:items-center sm:gap-x-6 sm:py-2">
-                              <h3 className="min-w-0 truncate text-sm font-medium text-slate-100">
-                                {provider.name}
-                              </h3>
+                            <div className="grid gap-x-4 gap-y-3 py-4 sm:min-h-14 sm:grid-cols-[minmax(0,1.45fr)_8.75rem_minmax(0,1.35fr)_auto] sm:items-center sm:gap-x-6 sm:py-2">
+                              {/* The name truncates on a span, not on the h3: globals.css
+                                  sets text-wrap: balance on headings without a layer, so a
+                                  truncate utility on the heading itself loses the nowrap and
+                                  a long provider name wraps the row open. */}
+                              <div className="min-w-0">
+                                <h3 className="text-sm font-medium text-slate-100">
+                                  <span className="block truncate">{provider.name}</span>
+                                </h3>
+                                <p className="mt-0.5 flex min-w-0 items-baseline gap-2 text-xs">
+                                  <span
+                                    className={`min-w-0 truncate ${provider.requiresEnv ? 'text-amber-400' : 'text-slate-500'}`}
+                                    title={note}
+                                  >
+                                    {note}
+                                  </span>
+                                  <a
+                                    href={provider.signupUrl}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="shrink-0 text-copper-lift underline-offset-2 hover:underline"
+                                  >
+                                    Get a key
+                                  </a>
+                                </p>
+                              </div>
 
                               <div className="flex min-w-0 flex-col items-start">
                                 <HealthMark tone={status.tone} label={status.label} />
@@ -798,7 +825,7 @@ export default function KeysPage() {
                                 <button
                                   type="submit"
                                   disabled={isOperating || !user}
-                                  className={`${BUTTON} sm:justify-self-end`}
+                                  className={`${BUTTON_QUIET} sm:justify-self-end`}
                                 >
                                   {isOperating && (
                                     <Loader2 className="animate-spin" size={14} aria-hidden />
@@ -806,23 +833,6 @@ export default function KeysPage() {
                                   {isOperating ? describeState('loading', 'Adding') : 'Add key'}
                                 </button>
                               </form>
-                            </div>
-
-                            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pb-3 text-xs">
-                              <span className="max-w-[54ch] text-slate-500">{provider.freeNote}</span>
-                              <a
-                                href={provider.signupUrl}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="text-copper-lift underline-offset-2 hover:underline"
-                              >
-                                Get a key
-                              </a>
-                              {provider.requiresEnv && (
-                                <span className="text-amber-400">
-                                  Server also needs {provider.requiresEnv}
-                                </span>
-                              )}
                             </div>
 
                             {providerKeys.length > 0 && (
@@ -1092,9 +1102,11 @@ export default function KeysPage() {
 function HealthMark({ tone, label }: { tone: StatusTone; label: string }) {
   const { icon: Icon, tone: colour } = STATUS_MARK[tone];
   return (
-    <span className={`inline-flex items-center gap-1.5 text-xs ${colour}`}>
+    <span className={`inline-flex min-w-0 max-w-full items-center gap-1.5 text-xs ${colour}`}>
       <Icon size={13} aria-hidden />
-      <span className="truncate">{label}</span>
+      <span className="min-w-0 truncate" title={label}>
+        {label}
+      </span>
     </span>
   );
 }
@@ -1210,7 +1222,7 @@ function EmptyState({ onStart }: { onStart: () => void }) {
         ))}
       </ol>
 
-      <button type="button" onClick={onStart} className={`${BUTTON} mt-5`}>
+      <button type="button" onClick={onStart} className={`${BUTTON_QUIET} mt-5`}>
         Add your first key
       </button>
     </section>
