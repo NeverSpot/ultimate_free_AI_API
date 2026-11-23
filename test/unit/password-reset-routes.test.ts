@@ -147,6 +147,7 @@ async function makeHarness(options: {
       }
       recorded.mails.push(message);
     },
+    verify: async () => undefined,
   };
 
   const limitMax = options.rateLimitMax ?? 1_000;

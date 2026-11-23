@@ -298,6 +298,7 @@ function createFakeMailer(): FakeMailer {
       const match = /^(\d{6})\b/.exec(message.subject);
       if (match?.[1]) codes.set(message.to.toLowerCase(), match[1]);
     },
+    verify: async () => undefined,
   };
 }
 

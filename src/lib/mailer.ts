@@ -10,6 +10,12 @@ export interface MailMessage {
 export interface Mailer {
   readonly transport: MailTransport;
   send(message: MailMessage): Promise<void>;
+  /**
+   * Prove the transport can deliver without sending anything. `smtp` opens and
+   * authenticates a connection; `console` and `resend` have no handshake to make
+   * and only confirm they are configured. `npm run mail:check` calls this.
+   */
+  verify(): Promise<void>;
 }
 
 export interface SmtpConfig {
@@ -20,6 +26,15 @@ export interface SmtpConfig {
   pass?: string;
 }
 
+/** The slice of a nodemailer transport this module uses. */
+export interface SmtpTransport {
+  sendMail(message: Record<string, unknown>): Promise<unknown>;
+  verify?(): Promise<boolean>;
+}
+
+/** Injected for tests; defaults to `nodemailer.createTransport`. */
+export type NodemailerFactory = (options: Record<string, unknown>) => SmtpTransport;
+
 export interface MailConfig {
   transport: MailTransport;
   from: string;
@@ -29,6 +44,8 @@ export interface MailConfig {
   logBodies?: boolean;
   /** Injected for tests; defaults to global fetch. */
   fetchImpl?: typeof fetch;
+  /** Injected for tests; defaults to `nodemailer.createTransport`. */
+  nodemailerFactory?: NodemailerFactory;
   /** Injected for tests. */
   logger?: (line: string) => void;
 }
@@ -52,6 +69,9 @@ export function createMailer(config: MailConfig): Mailer {
       async send(message) {
         const body = config.logBodies === false ? '' : `\n${message.text}`;
         log(`[mail:console] to=${message.to} subject=${message.subject}${body}`);
+      },
+      async verify() {
+        log('[mail:console] verify: no transport to check; codes go to this log');
       },
     };
   }
@@ -87,6 +107,9 @@ export function createMailer(config: MailConfig): Mailer {
           throw new Error(`resend: HTTP ${response.status}`);
         }
       },
+      async verify() {
+        log('[mail:resend] verify: API key present; the first send proves delivery');
+      },
     };
   }
 
@@ -98,40 +121,37 @@ export function createMailer(config: MailConfig): Mailer {
   // closure below, and a `SmtpConfig` here is the honest type.
   const smtpConfig: SmtpConfig = smtp;
 
-  // Lazily imported so console mode never loads the SMTP stack (and tests stay fast).
-  let transportPromise:
-    Promise<{ sendMail: (message: Record<string, unknown>) => Promise<unknown> }> | undefined;
+  // Built once so the injected factory and the real nodemailer path cannot drift.
+  const transportOptions: Record<string, unknown> = {
+    host: smtpConfig.host,
+    port: smtpConfig.port,
+    secure: smtpConfig.secure,
+    // Gmail requires an app password; a normal account password is rejected.
+    ...(smtpConfig.user && smtpConfig.pass
+      ? { auth: { user: smtpConfig.user, pass: smtpConfig.pass } }
+      : {}),
+    connectionTimeout: SEND_TIMEOUT_MS,
+    greetingTimeout: SEND_TIMEOUT_MS,
+    socketTimeout: SEND_TIMEOUT_MS,
+  };
 
-  async function smtpTransport(): Promise<{
-    sendMail: (message: Record<string, unknown>) => Promise<unknown>;
-  }> {
+  // Lazily created so console mode never loads the SMTP stack (and tests stay fast).
+  let transportPromise: Promise<SmtpTransport> | undefined;
+
+  async function smtpTransport(): Promise<SmtpTransport> {
     transportPromise ??= (async () => {
+      if (config.nodemailerFactory) {
+        return config.nodemailerFactory(transportOptions);
+      }
       const module = (await import('nodemailer')) as unknown as {
-        createTransport?: (options: Record<string, unknown>) => {
-          sendMail: (message: Record<string, unknown>) => Promise<unknown>;
-        };
-        default?: {
-          createTransport?: (options: Record<string, unknown>) => {
-            sendMail: (message: Record<string, unknown>) => Promise<unknown>;
-          };
-        };
+        createTransport?: NodemailerFactory;
+        default?: { createTransport?: NodemailerFactory };
       };
       const createTransport = module.createTransport ?? module.default?.createTransport;
       if (!createTransport) {
         throw new Error('createMailer: nodemailer did not expose createTransport');
       }
-      return createTransport({
-        host: smtpConfig.host,
-        port: smtpConfig.port,
-        secure: smtpConfig.secure,
-        // Gmail requires an app password; a normal account password is rejected.
-        ...(smtpConfig.user && smtpConfig.pass
-          ? { auth: { user: smtpConfig.user, pass: smtpConfig.pass } }
-          : {}),
-        connectionTimeout: SEND_TIMEOUT_MS,
-        greetingTimeout: SEND_TIMEOUT_MS,
-        socketTimeout: SEND_TIMEOUT_MS,
-      });
+      return createTransport(transportOptions);
     })();
     return transportPromise;
   }
@@ -147,6 +167,13 @@ export function createMailer(config: MailConfig): Mailer {
         text: message.text,
         ...(message.html !== undefined ? { html: message.html } : {}),
       });
+    },
+    async verify() {
+      const transport = await smtpTransport();
+      if (typeof transport.verify !== 'function') {
+        throw new Error('createMailer: the configured nodemailer transport cannot verify');
+      }
+      await transport.verify();
     },
   };
 }
