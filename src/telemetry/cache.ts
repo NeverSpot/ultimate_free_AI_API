@@ -24,11 +24,6 @@ export function setCacheClient(value: CacheClient): void {
   client = value;
 }
 
-/** Current cache backend, or `undefined` when none has been wired. */
-export function getCacheClient(): CacheClient | undefined {
-  return client;
-}
-
 /**
  * Look up a cached payload by key. `null` on a miss, or when no backend is wired.
  */

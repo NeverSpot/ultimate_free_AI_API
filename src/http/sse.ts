@@ -1,6 +1,4 @@
 import type { CanonicalChunk } from '../core/types';
-import type { ProviderError } from '../core/errors';
-import { toEnvelope } from './errors';
 
 export const SSE_DONE = 'data: [DONE]\n\n';
 
@@ -29,14 +27,6 @@ export function formatSseChunk(chunk: CanonicalChunk, requestId: string, model: 
     ...(chunk.usage !== undefined ? { usage: chunk.usage } : {}),
   };
   return `data: ${JSON.stringify(payload)}\n\n`;
-}
-
-/**
- * Format an error into an SSE event line.
- */
-export function formatSseError(err: ProviderError | unknown): string {
-  const envelope = toEnvelope(err);
-  return `event: error\ndata: ${JSON.stringify(envelope)}\n\n`;
 }
 
 /**
