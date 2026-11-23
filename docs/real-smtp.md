@@ -115,7 +115,7 @@ Point the app at the catcher:
 
 ```bash
 MAIL_TRANSPORT=smtp SMTP_HOST=127.0.0.1 SMTP_PORT=1025 SMTP_SECURE=false SMTP_USER= SMTP_PASS= \
-  MAIL_FROM="Ultimate Free AI <no-reply@localhost>" npm run mail:check -- you@example.com
+  MAIL_FROM="Ultimate Free AI <no-reply@example.com>" npm run mail:check -- you@example.com
 ```
 
 ### Read the message back
