@@ -1,10 +1,12 @@
 # Verification: incremental SSE delivery
 
-`streamOpenAiChat` (`src/providers/openai-sse.ts`) backs every streaming adapter. The hermetic
-reader tests in `test/unit/provider-sse-stream.test.ts` push whole responses through a fake
-`fetchImpl`, so they prove framing and ordering only — a reader that buffered the body until
-`done` would pass them too. `test/unit/stream-pacing.test.ts` closes that gap with a real
-loopback socket.
+`streamOpenAiChat` (`src/providers/openai-sse.ts`) is the shared SSE reader behind the
+openai-compatible, openrouter, nvidia-nim and tokenharbor adapters. It does not cover every
+adapter: the mock streams from its own generator in `src/providers/mock.ts`, and replicate still
+throws `unsupported` from `stream()`. The hermetic reader tests in
+`test/unit/provider-sse-stream.test.ts` push whole responses through a fake `fetchImpl`, so they
+prove framing and ordering only — a reader that buffered the body until `done` would pass them
+too. `test/unit/stream-pacing.test.ts` closes that gap with a real loopback socket.
 
 ## What the paced test does
 
@@ -32,8 +34,10 @@ npx prettier --check test/unit/stream-pacing.test.ts docs/verification.md
 npm run -s test
 ```
 
-`npm run verify` cannot exit 0 on this branch: `format:check` fails on six pre-existing files
-that this change does not touch, so the commands above plus the full suite are the gate.
+`npm run verify` cannot exit 0 on this branch: `npm run -s format:check` reports five files this
+change does not touch — `frontend/src/app/globals.css`, `frontend/src/app/login/page.tsx`,
+`frontend/src/app/page.tsx`, `package.json` and `render.yaml` — so the commands above plus the
+full suite are the gate.
 
 ## Observed run
 
