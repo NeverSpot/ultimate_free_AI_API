@@ -1,6 +1,6 @@
 'use client';
 
-import { FormEvent, Suspense, useEffect, useState } from 'react';
+import { FormEvent, Suspense, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
@@ -12,6 +12,13 @@ import {
   type RegisterStartedResponse,
 } from '@/lib/api';
 import { useSession } from '@/components/session-provider';
+import {
+  ALERT_ERROR,
+  BUTTON,
+  BUTTON_QUIET,
+  FIELD,
+  describeState,
+} from '@/components/site/controls';
 
 /** The API redirects back with a short code; the UI owns the human wording. */
 const OAUTH_ERRORS: Record<string, string> = {
@@ -54,6 +61,45 @@ function GoogleIcon() {
   );
 }
 
+type TabKey = 'signin' | 'register';
+
+/** Every field that can carry a message of its own, keyed by the state it reads. */
+type FieldKey =
+  | 'signInUsername'
+  | 'signInPassword'
+  | 'registerUsername'
+  | 'registerEmail'
+  | 'registerPassword'
+  | 'otpCode';
+
+/** One id pair per field: the control, and the error node aria-describedby names. */
+const FIELD_IDS: Record<FieldKey, { input: string; error: string }> = {
+  signInUsername: { input: 'signin-username', error: 'signin-username-error' },
+  signInPassword: { input: 'signin-password', error: 'signin-password-error' },
+  registerUsername: { input: 'register-username', error: 'register-username-error' },
+  registerEmail: { input: 'register-email', error: 'register-email-error' },
+  registerPassword: { input: 'register-password', error: 'register-password-error' },
+  otpCode: { input: 'register-code', error: 'register-code-error' },
+};
+
+const TABS: ReadonlyArray<{ key: TabKey; label: string }> = [
+  { key: 'signin', label: 'Sign In' },
+  { key: 'register', label: 'Create Account' },
+];
+
+/**
+ * The message a field owns, printed under that field. It carries the id the
+ * control points at with aria-describedby, so it is read with the field.
+ */
+function FieldError({ id, message }: { id: string; message?: string }) {
+  if (!message) return null;
+  return (
+    <p id={id} className={`${ALERT_ERROR} mt-1 px-3 py-2`}>
+      {message}
+    </p>
+  );
+}
+
 export default function LoginPage() {
   return (
     <Suspense
@@ -71,9 +117,13 @@ export default function LoginPage() {
 function LoginPageInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const tab: 'signin' | 'register' = searchParams.get('tab') === 'register' ? 'register' : 'signin';
-  const setTab = (next: 'signin' | 'register') =>
+  const tab: TabKey = searchParams.get('tab') === 'register' ? 'register' : 'signin';
+  const setTab = (next: TabKey) =>
     router.replace(next === 'register' ? '/login?tab=register' : '/login');
+
+  // One ref per tab: arrow-key movement lands the focus before the URL change
+  // finishes painting.
+  const tabRefs = useRef<Partial<Record<TabKey, HTMLButtonElement | null>>>({});
 
   // The cookie is httpOnly, so this page probes the shared session to learn
   // whether the visitor is already signed in and bounce them to /keys. The
@@ -98,9 +148,14 @@ function LoginPageInner() {
   // Which providers the API actually has credentials for.
   const [providers, setProviders] = useState<Array<'google' | 'github'>>([]);
 
-  // Common status
+  // Status. `error` is for network-level failures only; `busy` names the action
+  // in flight so only that button wears the loading label.
   const [error, setError] = useState('');
-  const [loading, setLoading] = useState(false);
+  const [busy, setBusy] = useState<null | 'signin' | 'register' | 'verify' | 'resend'>(null);
+  const loading = busy !== null;
+
+  // Validation messages, one slot per field.
+  const [fieldErrors, setFieldErrors] = useState<Partial<Record<FieldKey, string>>>({});
 
   const oauthError = searchParams.get('error');
 
@@ -131,14 +186,66 @@ function LoginPageInner() {
     window.location.href = oauthStartUrl(provider);
   }
 
+  function clearFieldError(key: FieldKey) {
+    setFieldErrors((prev) => {
+      if (!prev[key]) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  }
+
+  /** Print the message under its own field and put the cursor on that field. */
+  function failField(key: FieldKey, message: string) {
+    const next: Partial<Record<FieldKey, string>> = {};
+    next[key] = message;
+    setFieldErrors(next);
+    document.getElementById(FIELD_IDS[key].input)?.focus();
+  }
+
+  function selectTab(next: TabKey, moveFocus = false) {
+    if (next === 'signin') setRegisterStep('details');
+    setError('');
+    setFieldErrors({});
+    setTab(next);
+    if (moveFocus) tabRefs.current[next]?.focus();
+  }
+
+  // The strip is one tab stop: the arrows move between the two tabs, Home and
+  // End jump to the ends. Tab itself leaves the strip for the panel.
+  function onTabKeyDown(e: KeyboardEvent<HTMLButtonElement>, key: TabKey) {
+    const next: TabKey | null =
+      e.key === 'ArrowRight' || e.key === 'ArrowDown' || e.key === 'End'
+        ? 'register'
+        : e.key === 'ArrowLeft' || e.key === 'ArrowUp' || e.key === 'Home'
+          ? 'signin'
+          : null;
+    if (!next) return;
+    if (next === key && e.key !== 'Home' && e.key !== 'End') return;
+    e.preventDefault();
+    selectTab(next, true);
+  }
+
   async function onSignInSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setError('');
-    setLoading(true);
+    setFieldErrors({});
+
+    const username = signInUsername.trim();
+    if (!username) {
+      failField('signInUsername', 'Username is required');
+      return;
+    }
+    if (!signInPassword) {
+      failField('signInPassword', 'Password is required');
+      return;
+    }
+
+    setBusy('signin');
 
     try {
       await api.post<LoginResponse>('/auth/login', {
-        username: signInUsername.trim(),
+        username,
         password: signInPassword,
       });
 
@@ -149,32 +256,33 @@ function LoginPageInner() {
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Sign in failed');
     } finally {
-      setLoading(false);
+      setBusy(null);
     }
   }
 
   async function onRegisterSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setError('');
+    setFieldErrors({});
 
     const username = registerUsername.trim();
     const email = registerEmail.trim().toLowerCase();
     const password = registerPassword;
 
     if (!username) {
-      setError('Username is required');
+      failField('registerUsername', 'Username is required');
       return;
     }
     if (!email || !email.includes('@')) {
-      setError('Valid email address is required');
+      failField('registerEmail', 'Valid email address is required');
       return;
     }
     if (password.length < 8) {
-      setError('Password must be at least 8 characters long');
+      failField('registerPassword', 'Password must be at least 8 characters long');
       return;
     }
 
-    setLoading(true);
+    setBusy('register');
 
     try {
       const data = await api.post<RegisterStartedResponse>('/auth/register', {
@@ -192,21 +300,22 @@ function LoginPageInner() {
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Registration failed');
     } finally {
-      setLoading(false);
+      setBusy(null);
     }
   }
 
   async function onVerifySubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setError('');
+    setFieldErrors({});
 
     const code = otpCode.replace(/\D/g, '');
     if (code.length !== 6) {
-      setError('Enter the 6-digit code from the email');
+      failField('otpCode', 'Enter the 6-digit code from the email');
       return;
     }
 
-    setLoading(true);
+    setBusy('verify');
 
     try {
       await api.post<RegisterResponse>('/auth/register/verify', {
@@ -224,14 +333,14 @@ function LoginPageInner() {
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Verification failed');
     } finally {
-      setLoading(false);
+      setBusy(null);
     }
   }
 
   async function onResend() {
     if (resendIn > 0) return;
     setError('');
-    setLoading(true);
+    setBusy('resend');
 
     try {
       const data = await api.post<RegisterStartedResponse>('/auth/register/resend', {
@@ -242,7 +351,7 @@ function LoginPageInner() {
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not resend the code');
     } finally {
-      setLoading(false);
+      setBusy(null);
     }
   }
 
@@ -259,40 +368,50 @@ function LoginPageInner() {
   const visibleError =
     error || (oauthError ? (OAUTH_ERRORS[oauthError] ?? OAUTH_ERRORS.oauth_failed) : '');
 
+  // On the verify step no tab is selected: the step belongs to the register tab
+  // but has moved past what that label promises, so the h1 carries the state.
+  // Only the tab whose panel is mounted names it with aria-controls: a reference
+  // to a panel that is not in the document is an invalid IDREF.
+  const isSelected = (key: TabKey) =>
+    tab === key && !(key === 'register' && registerStep === 'verify');
+
   return (
     <div className="flex flex-1 items-center justify-center px-4 py-20">
       <div className="w-full max-w-md rounded-2xl border border-copper/25 bg-slate-900 p-6">
-        {/* Tabs */}
-        <div className="mb-6 flex border-b border-slate-800">
-          <button
-            type="button"
-            onClick={() => {
-              setTab('signin');
-              setError('');
-              setRegisterStep('details');
-            }}
-            className={`flex-1 pb-3 text-center text-sm font-medium transition ${
-              tab === 'signin'
-                ? 'border-b-2 border-copper text-slate-100'
-                : 'text-slate-400 hover:text-copper-lift'
-            }`}
-          >
-            Sign In
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setTab('register');
-              setError('');
-            }}
-            className={`flex-1 pb-3 text-center text-sm font-medium transition ${
-              tab === 'register'
-                ? 'border-b-2 border-copper text-slate-100'
-                : 'text-slate-400 hover:text-copper-lift'
-            }`}
-          >
-            Create Account
-          </button>
+        <div
+          role="tablist"
+          aria-label="Account access"
+          className="mb-6 flex border-b border-slate-800"
+        >
+          {TABS.map((item) => {
+            const selected = isSelected(item.key);
+            return (
+              <button
+                key={item.key}
+                ref={(node) => {
+                  tabRefs.current[item.key] = node;
+                }}
+                type="button"
+                role="tab"
+                id={`login-tab-${item.key}`}
+                aria-selected={selected}
+                aria-controls={tab === item.key ? `login-panel-${item.key}` : undefined}
+                tabIndex={tab === item.key ? 0 : -1}
+                onClick={() => selectTab(item.key)}
+                onKeyDown={(event) => onTabKeyDown(event, item.key)}
+                className={`relative flex-1 pb-3 text-center text-sm font-medium transition-colors ${
+                  selected ? 'text-slate-100' : 'text-slate-400 hover:text-copper-lift'
+                }`}
+              >
+                {item.label}
+                <span
+                  aria-hidden="true"
+                  style={{ transform: selected ? 'scaleX(1)' : 'scaleX(0)' }}
+                  className="absolute inset-x-0 -bottom-px h-0.5 origin-left bg-copper transition-transform duration-200 ease-out motion-reduce:transition-none"
+                />
+              </button>
+            );
+          })}
         </div>
 
         {providers.length > 0 && (
@@ -301,7 +420,7 @@ function LoginPageInner() {
               <button
                 type="button"
                 onClick={() => startOAuth('google')}
-                className="flex w-full items-center justify-center gap-2 rounded-lg border border-slate-700 bg-slate-950 px-4 py-2 text-sm font-medium text-slate-200 transition hover:border-copper/60"
+                className={`${BUTTON_QUIET} w-full`}
               >
                 <GoogleIcon />
                 Continue with Google
@@ -311,7 +430,7 @@ function LoginPageInner() {
               <button
                 type="button"
                 onClick={() => startOAuth('github')}
-                className="flex w-full items-center justify-center gap-2 rounded-lg border border-slate-700 bg-slate-950 px-4 py-2 text-sm font-medium text-slate-200 transition hover:border-copper/60"
+                className={`${BUTTON_QUIET} w-full`}
               >
                 <GitHubIcon />
                 Continue with GitHub
@@ -325,14 +444,20 @@ function LoginPageInner() {
           </div>
         )}
 
+        {visibleError && (
+          <p role="alert" className={`${ALERT_ERROR} mb-4`}>
+            {visibleError}
+          </p>
+        )}
+
         {tab === 'signin' ? (
-          <div>
+          <div role="tabpanel" id="login-panel-signin" aria-labelledby="login-tab-signin">
             <h1 className="text-xl font-semibold text-slate-100">Sign in</h1>
             <p className="mt-1 text-sm text-slate-400">
               Enter your username and password to access your keys.
             </p>
 
-            <form onSubmit={onSignInSubmit} className="mt-6 flex flex-col gap-4">
+            <form onSubmit={onSignInSubmit} noValidate className="mt-6 flex flex-col gap-4">
               <div>
                 <label htmlFor="signin-username" className="mb-1 block text-sm text-slate-300">
                   Username
@@ -342,9 +467,20 @@ function LoginPageInner() {
                   type="text"
                   required
                   value={signInUsername}
-                  onChange={(e) => setSignInUsername(e.target.value)}
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus-visible:border-copper"
+                  onChange={(e) => {
+                    setSignInUsername(e.target.value);
+                    clearFieldError('signInUsername');
+                  }}
+                  className={FIELD}
                   autoComplete="username"
+                  aria-invalid={fieldErrors.signInUsername ? true : undefined}
+                  aria-describedby={
+                    fieldErrors.signInUsername ? FIELD_IDS.signInUsername.error : undefined
+                  }
+                />
+                <FieldError
+                  id={FIELD_IDS.signInUsername.error}
+                  message={fieldErrors.signInUsername}
                 />
               </div>
 
@@ -357,20 +493,30 @@ function LoginPageInner() {
                   type="password"
                   required
                   value={signInPassword}
-                  onChange={(e) => setSignInPassword(e.target.value)}
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus-visible:border-copper"
+                  onChange={(e) => {
+                    setSignInPassword(e.target.value);
+                    clearFieldError('signInPassword');
+                  }}
+                  className={FIELD}
                   autoComplete="current-password"
+                  aria-invalid={fieldErrors.signInPassword ? true : undefined}
+                  aria-describedby={
+                    fieldErrors.signInPassword ? FIELD_IDS.signInPassword.error : undefined
+                  }
+                />
+                <FieldError
+                  id={FIELD_IDS.signInPassword.error}
+                  message={fieldErrors.signInPassword}
                 />
               </div>
-
-              {visibleError && <p className="text-sm text-red-400">{visibleError}</p>}
 
               <button
                 type="submit"
                 disabled={loading}
-                className="mt-2 rounded-lg bg-copper px-4 py-2 font-medium text-ink transition hover:bg-copper-lift disabled:opacity-60"
+                aria-busy={busy === 'signin'}
+                className={`${BUTTON} mt-2 w-full`}
               >
-                {loading ? 'Signing in...' : 'Sign In'}
+                {busy === 'signin' ? describeState('loading', 'Signing in') : 'Sign In'}
               </button>
 
               <p className="text-center text-sm">
@@ -380,139 +526,197 @@ function LoginPageInner() {
               </p>
             </form>
           </div>
-        ) : registerStep === 'verify' ? (
-          <div>
-            <h1 className="text-xl font-semibold text-slate-100">Check your email</h1>
-            <p className="mt-1 text-sm text-slate-400">
-              We sent a 6-digit code to <span className="text-slate-200">{pendingEmail}</span>. The
-              code expires in 10 minutes.
-            </p>
-
-            {devCode && (
-              <p className="mt-3 rounded-lg border border-amber-500/30 bg-amber-950/40 p-2 text-xs text-amber-300">
-                Development mode: your code is <span className="font-mono">{devCode}</span>
-              </p>
-            )}
-
-            <form onSubmit={onVerifySubmit} className="mt-6 flex flex-col gap-4">
-              <div>
-                <label htmlFor="register-code" className="mb-1 block text-sm text-slate-300">
-                  Verification code
-                </label>
-                <input
-                  id="register-code"
-                  type="text"
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  pattern="[0-9]{6}"
-                  maxLength={6}
-                  required
-                  value={otpCode}
-                  onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-center font-mono text-xl tracking-[0.5em] text-slate-100 outline-none focus-visible:border-copper"
-                  placeholder="000000"
-                />
-              </div>
-
-              {visibleError && <p className="text-sm text-red-400">{visibleError}</p>}
-
-              <button
-                type="submit"
-                disabled={loading}
-                className="rounded-lg bg-copper px-4 py-2 font-medium text-ink transition hover:bg-copper-lift disabled:opacity-60"
-              >
-                {loading ? 'Verifying...' : 'Verify and create account'}
-              </button>
-
-              <div className="flex items-center justify-between text-xs">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setRegisterStep('details');
-                    setError('');
-                  }}
-                  className="text-slate-400 hover:text-copper-lift"
-                >
-                  Use a different email
-                </button>
-                <button
-                  type="button"
-                  onClick={onResend}
-                  disabled={resendIn > 0 || loading}
-                  className="text-slate-400 hover:text-copper-lift disabled:opacity-50"
-                >
-                  {resendIn > 0 ? `Resend code in ${resendIn}s` : 'Resend code'}
-                </button>
-              </div>
-            </form>
-          </div>
         ) : (
-          <div>
-            <h1 className="text-xl font-semibold text-slate-100">Create an account</h1>
-            <p className="mt-1 text-sm text-slate-400">
-              Register to get your personal gateway API key.
-            </p>
-
-            <form onSubmit={onRegisterSubmit} className="mt-6 flex flex-col gap-4">
+          <div role="tabpanel" id="login-panel-register" aria-labelledby="login-tab-register">
+            {registerStep === 'verify' ? (
               <div>
-                <label htmlFor="register-username" className="mb-1 block text-sm text-slate-300">
-                  Username
-                </label>
-                <input
-                  id="register-username"
-                  type="text"
-                  required
-                  value={registerUsername}
-                  onChange={(e) => setRegisterUsername(e.target.value)}
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus-visible:border-copper"
-                  autoComplete="username"
-                />
-              </div>
+                <h1 className="text-xl font-semibold text-slate-100">Check your email</h1>
+                <p aria-live="polite" className="mt-1 text-sm text-slate-400">
+                  We sent a 6-digit code to{' '}
+                  <span className="text-slate-200">{pendingEmail}</span>. The code expires in 10
+                  minutes.
+                </p>
 
+                {devCode && (
+                  <p
+                    aria-live="polite"
+                    className="mt-3 rounded-lg border border-amber-500/30 bg-amber-950/40 p-2 text-xs text-amber-300"
+                  >
+                    Development mode: your code is <span className="font-mono">{devCode}</span>
+                  </p>
+                )}
+
+                <form onSubmit={onVerifySubmit} noValidate className="mt-6 flex flex-col gap-4">
+                  <div>
+                    <label htmlFor="register-code" className="mb-1 block text-sm text-slate-300">
+                      Verification code
+                    </label>
+                    <input
+                      id="register-code"
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      pattern="[0-9]{6}"
+                      maxLength={6}
+                      required
+                      value={otpCode}
+                      onChange={(e) => {
+                        setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6));
+                        clearFieldError('otpCode');
+                      }}
+                      className={`${FIELD} text-center font-mono text-xl tracking-[0.5em]`}
+                      placeholder="000000"
+                      aria-invalid={fieldErrors.otpCode ? true : undefined}
+                      aria-describedby={fieldErrors.otpCode ? FIELD_IDS.otpCode.error : undefined}
+                    />
+                    <FieldError id={FIELD_IDS.otpCode.error} message={fieldErrors.otpCode} />
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={loading}
+                    aria-busy={busy === 'verify'}
+                    className={`${BUTTON} w-full`}
+                  >
+                    {busy === 'verify'
+                      ? describeState('loading', 'Verifying')
+                      : 'Verify and create account'}
+                  </button>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRegisterStep('details');
+                        setError('');
+                        setFieldErrors({});
+                      }}
+                      className={BUTTON_QUIET}
+                    >
+                      Use a different email
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onResend}
+                      disabled={resendIn > 0 || loading}
+                      className={BUTTON_QUIET}
+                    >
+                      {resendIn > 0 ? `Resend code in ${resendIn}s` : 'Resend code'}
+                    </button>
+                  </div>
+                </form>
+              </div>
+            ) : (
               <div>
-                <label htmlFor="register-email" className="mb-1 block text-sm text-slate-300">
-                  Email
-                </label>
-                <input
-                  id="register-email"
-                  type="email"
-                  required
-                  value={registerEmail}
-                  onChange={(e) => setRegisterEmail(e.target.value)}
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus-visible:border-copper"
-                  autoComplete="email"
-                />
+                <h1 className="text-xl font-semibold text-slate-100">Create an account</h1>
+                <p className="mt-1 text-sm text-slate-400">
+                  Register to get your personal gateway API key.
+                </p>
+
+                <form onSubmit={onRegisterSubmit} noValidate className="mt-6 flex flex-col gap-4">
+                  <div>
+                    <label htmlFor="register-username" className="mb-1 block text-sm text-slate-300">
+                      Username
+                    </label>
+                    <input
+                      id="register-username"
+                      type="text"
+                      required
+                      value={registerUsername}
+                      onChange={(e) => {
+                        setRegisterUsername(e.target.value);
+                        clearFieldError('registerUsername');
+                      }}
+                      className={FIELD}
+                      autoComplete="username"
+                      aria-invalid={fieldErrors.registerUsername ? true : undefined}
+                      aria-describedby={
+                        fieldErrors.registerUsername
+                          ? FIELD_IDS.registerUsername.error
+                          : undefined
+                      }
+                    />
+                    <FieldError
+                      id={FIELD_IDS.registerUsername.error}
+                      message={fieldErrors.registerUsername}
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="register-email" className="mb-1 block text-sm text-slate-300">
+                      Email
+                    </label>
+                    <input
+                      id="register-email"
+                      type="email"
+                      required
+                      value={registerEmail}
+                      onChange={(e) => {
+                        setRegisterEmail(e.target.value);
+                        clearFieldError('registerEmail');
+                      }}
+                      className={FIELD}
+                      autoComplete="email"
+                      aria-invalid={fieldErrors.registerEmail ? true : undefined}
+                      aria-describedby={
+                        fieldErrors.registerEmail ? FIELD_IDS.registerEmail.error : undefined
+                      }
+                    />
+                    <FieldError
+                      id={FIELD_IDS.registerEmail.error}
+                      message={fieldErrors.registerEmail}
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="register-password"
+                      className="mb-1 block text-sm text-slate-300"
+                    >
+                      Password (min. 8 characters)
+                    </label>
+                    <input
+                      id="register-password"
+                      type="password"
+                      required
+                      minLength={8}
+                      value={registerPassword}
+                      onChange={(e) => {
+                        setRegisterPassword(e.target.value);
+                        clearFieldError('registerPassword');
+                      }}
+                      className={FIELD}
+                      autoComplete="new-password"
+                      aria-invalid={fieldErrors.registerPassword ? true : undefined}
+                      aria-describedby={
+                        fieldErrors.registerPassword
+                          ? FIELD_IDS.registerPassword.error
+                          : undefined
+                      }
+                    />
+                    <FieldError
+                      id={FIELD_IDS.registerPassword.error}
+                      message={fieldErrors.registerPassword}
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={loading}
+                    aria-busy={busy === 'register'}
+                    className={`${BUTTON} mt-2 w-full`}
+                  >
+                    {busy === 'register'
+                      ? describeState('loading', 'Sending code')
+                      : 'Create Account'}
+                  </button>
+                  <p className="text-center text-xs text-slate-500">
+                    We will email a 6-digit code to confirm the address before the account is
+                    created.
+                  </p>
+                </form>
               </div>
-
-              <div>
-                <label htmlFor="register-password" className="mb-1 block text-sm text-slate-300">
-                  Password (min. 8 characters)
-                </label>
-                <input
-                  id="register-password"
-                  type="password"
-                  required
-                  minLength={8}
-                  value={registerPassword}
-                  onChange={(e) => setRegisterPassword(e.target.value)}
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus-visible:border-copper"
-                  autoComplete="new-password"
-                />
-              </div>
-
-              {visibleError && <p className="text-sm text-red-400">{visibleError}</p>}
-
-              <button
-                type="submit"
-                disabled={loading}
-                className="mt-2 rounded-lg bg-copper px-4 py-2 font-medium text-ink transition hover:bg-copper-lift disabled:opacity-60"
-              >
-                {loading ? 'Sending code...' : 'Create Account'}
-              </button>
-              <p className="text-center text-xs text-slate-500">
-                We will email a 6-digit code to confirm the address before the account is created.
-              </p>
-            </form>
+            )}
           </div>
         )}
       </div>
