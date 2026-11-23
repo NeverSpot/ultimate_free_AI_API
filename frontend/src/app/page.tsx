@@ -50,8 +50,8 @@ const STEPS = [
  * through two providers, and the 12s retry is an example value.
  */
 const TRANSCRIPT = [
-  { provider: 'openrouter', status: '429 · rate-limited, retry after 12s' },
-  { provider: 'groq', status: '200 · streaming' },
+  { provider: 'openrouter', code: '429', note: 'rate-limited, retry after 12s' },
+  { provider: 'groq', code: '200', note: 'streaming' },
 ];
 
 export default function Home() {
@@ -83,7 +83,7 @@ export default function Home() {
             <CodeBlock
               code={QUICKSTART}
               label={
-                API_URL_IS_PLACEHOLDER ? 'python · replace the base URL' : 'python · openai sdk'
+                API_URL_IS_PLACEHOLDER ? 'python, replace the base URL' : 'python, openai sdk'
               }
             />
 
@@ -91,12 +91,16 @@ export default function Home() {
               <figcaption className="text-sm font-medium text-slate-300">
                 One request, two providers
               </figcaption>
-              <p className="mt-2 font-mono text-xs text-slate-500">POST /v1/chat/completions</p>
+              <p className="mt-2 text-xs text-slate-500">
+                <code className="font-mono">POST /v1/chat/completions</code>
+              </p>
               <ol className="mt-2 space-y-2 font-mono text-[13px] leading-relaxed">
                 {TRANSCRIPT.map((row) => (
                   <li key={row.provider} className="flex flex-wrap justify-between gap-x-4 gap-y-1">
                     <span className="text-slate-200">{row.provider}</span>
-                    <span className="text-slate-400">{row.status}</span>
+                    <span className="text-slate-400">
+                      {row.code} {row.note}
+                    </span>
                   </li>
                 ))}
               </ol>
@@ -106,7 +110,7 @@ export default function Home() {
             </figure>
 
             <p className="mt-6 text-sm leading-relaxed text-slate-400">
-              4.7 ms p50 gateway overhead · 0.0% client 429s in the{' '}
+              4.7 ms p50 gateway overhead, and no client saw a 429 across the{' '}
               <a
                 href={`${REPO_URL}/blob/master/load/report.md`}
                 className="text-slate-200 underline decoration-slate-700 underline-offset-4 transition hover:text-copper-lift"

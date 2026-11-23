@@ -1,3 +1,8 @@
+/* Hallmark · shape: Split broadsheet, the argument left and a live call right · genre: modern-minimal · theme: custom, the project's own teal-and-copper system · job: try · idea: "Free keys from several providers pooled behind one endpoint that fails over before the rate limit bites" · vibe: "dark teal ground, one copper signal, nothing decorative"
+ * paper: #02090b · accent: #b87333 · display: Geist · body: Geist · hero: the argument beside the real SDK snippet and one failover · nav: edge-aligned wordmark and session state · footer: one line and three links · imagery: the API snippet and the request transcript, no photographs · signature: one request refused by a provider and served by the next
+ * axes: ground/geist/copper · posture: Stage · contrast: pass · fold: pass · v2.0.0 */
+/* Hallmark · pre-emit critique: P4 H4 E5 S4 R4 V3 · weakest: V, the hero is a two-column split like any developer page; answered by making the transcript the signature and holding the copper to one word */
+/* Hallmark · dismissed 74 · this project's @theme redefines the slate scale to its own teal and bone family in the token block above, so slate-* is the declared palette, not Tailwind's default swatch */
 @import 'tailwindcss';
 
 @theme {
@@ -19,6 +24,7 @@
   --color-copper-lift: #cb8649; /* hover  */
   --color-copper-deep: #a05d18; /* pressed */
   --color-ink: #16110c; /* text ON copper — 4.95:1 */
+  --color-focus: #cb8649; /* focus ring — 4.28:1 on raised, 6.73:1 on ground */
 
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
@@ -28,4 +34,59 @@ body {
   background: var(--color-slate-950);
   color: var(--color-slate-100);
   font-family: var(--font-sans), Arial, Helvetica, sans-serif;
+}
+
+/* ── Floor: overflow, focus, pressed state, selection, motion ──────── */
+
+/* Floor 34: no page-level sideways scroll at any width. */
+html,
+body {
+  overflow-x: clip;
+}
+
+html {
+  scrollbar-color: var(--color-slate-700) var(--color-slate-950);
+}
+
+body {
+  caret-color: var(--color-copper);
+}
+
+::selection {
+  background: color-mix(in oklab, var(--color-copper) 30%, transparent);
+  color: var(--color-slate-100);
+}
+
+/* Floor 50: a display head breaks words rather than pushing its column wide. */
+h1,
+h2,
+h3 {
+  overflow-wrap: break-word;
+  min-width: 0;
+  text-wrap: balance;
+}
+
+/* Floor 26a and 15. Unlayered on purpose: an unlayered rule outranks Tailwind's
+   .outline-none utility, so a control that clears the browser ring still draws a
+   visible one. Instant, never faded in. */
+:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+/* Floor 26b: the pressed state, on the control and not on its child icon. */
+:is(button, [role='button'], summary):not(:disabled):active {
+  transform: translateY(1px);
+}
+
+/* Floor 7 and 27: every spinner and skeleton settles for a reduced-motion reader. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

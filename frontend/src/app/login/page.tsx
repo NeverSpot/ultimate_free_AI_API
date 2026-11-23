@@ -59,7 +59,7 @@ export default function LoginPage() {
     <Suspense
       fallback={
         <div className="flex flex-1 items-center justify-center px-4 py-20">
-          <div className="h-9 w-72 animate-pulse rounded-xl bg-slate-800/60" />
+          <div className="h-9 w-72 motion-safe:animate-pulse rounded-xl bg-slate-800/60" />
         </div>
       }
     >
@@ -251,7 +251,7 @@ function LoginPageInner() {
   if (sessionLoading || sessionUser) {
     return (
       <div className="flex flex-1 items-center justify-center px-4 py-20">
-        <div className="h-9 w-72 animate-pulse rounded-xl bg-slate-800/60" />
+        <div className="h-9 w-72 motion-safe:animate-pulse rounded-xl bg-slate-800/60" />
       </div>
     );
   }
@@ -261,7 +261,7 @@ function LoginPageInner() {
 
   return (
     <div className="flex flex-1 items-center justify-center px-4 py-20">
-      <div className="w-full max-w-md rounded-2xl border border-copper/25 bg-slate-900 p-6 shadow-xl">
+      <div className="w-full max-w-md rounded-2xl border border-copper/25 bg-slate-900 p-6">
         {/* Tabs */}
         <div className="mb-6 flex border-b border-slate-800">
           <button
@@ -343,7 +343,7 @@ function LoginPageInner() {
                   required
                   value={signInUsername}
                   onChange={(e) => setSignInUsername(e.target.value)}
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-copper"
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus-visible:border-copper"
                   autoComplete="username"
                 />
               </div>
@@ -358,7 +358,7 @@ function LoginPageInner() {
                   required
                   value={signInPassword}
                   onChange={(e) => setSignInPassword(e.target.value)}
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-copper"
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus-visible:border-copper"
                   autoComplete="current-password"
                 />
               </div>
@@ -409,7 +409,7 @@ function LoginPageInner() {
                   required
                   value={otpCode}
                   onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-center font-mono text-xl tracking-[0.5em] text-slate-100 outline-none focus:border-copper"
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-center font-mono text-xl tracking-[0.5em] text-slate-100 outline-none focus-visible:border-copper"
                   placeholder="000000"
                 />
               </div>
@@ -464,7 +464,7 @@ function LoginPageInner() {
                   required
                   value={registerUsername}
                   onChange={(e) => setRegisterUsername(e.target.value)}
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-copper"
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus-visible:border-copper"
                   autoComplete="username"
                 />
               </div>
@@ -479,7 +479,7 @@ function LoginPageInner() {
                   required
                   value={registerEmail}
                   onChange={(e) => setRegisterEmail(e.target.value)}
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-copper"
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus-visible:border-copper"
                   autoComplete="email"
                 />
               </div>
@@ -495,7 +495,7 @@ function LoginPageInner() {
                   minLength={8}
                   value={registerPassword}
                   onChange={(e) => setRegisterPassword(e.target.value)}
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-copper"
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus-visible:border-copper"
                   autoComplete="new-password"
                 />
               </div>

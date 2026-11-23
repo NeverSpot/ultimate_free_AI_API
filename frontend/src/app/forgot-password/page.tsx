@@ -61,7 +61,7 @@ export default function ForgotPasswordPage() {
 
   return (
     <div className="flex flex-1 items-center justify-center px-4 py-20">
-      <div className="w-full max-w-md rounded-2xl border border-copper/25 bg-slate-900 p-6 shadow-xl">
+      <div className="w-full max-w-md rounded-2xl border border-copper/25 bg-slate-900 p-6">
         {step === 'request' && (
           <>
             <h1 className="text-xl font-semibold text-slate-100">Reset your password</h1>
@@ -81,7 +81,7 @@ export default function ForgotPasswordPage() {
                   required
                   value={email}
                   onChange={(event) => setEmail(event.target.value)}
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-copper"
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus-visible:border-copper"
                   autoComplete="email"
                 />
               </div>
@@ -137,7 +137,7 @@ export default function ForgotPasswordPage() {
                   required
                   value={code}
                   onChange={(event) => setCode(event.target.value)}
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-slate-100 outline-none focus:border-copper"
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-slate-100 outline-none focus-visible:border-copper"
                   autoComplete="one-time-code"
                 />
               </div>
@@ -153,7 +153,7 @@ export default function ForgotPasswordPage() {
                   minLength={8}
                   value={newPassword}
                   onChange={(event) => setNewPassword(event.target.value)}
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-copper"
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus-visible:border-copper"
                   autoComplete="new-password"
                 />
               </div>
@@ -169,7 +169,7 @@ export default function ForgotPasswordPage() {
                   minLength={8}
                   value={confirmPassword}
                   onChange={(event) => setConfirmPassword(event.target.value)}
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-copper"
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus-visible:border-copper"
                   autoComplete="new-password"
                 />
               </div>

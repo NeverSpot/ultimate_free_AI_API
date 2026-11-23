@@ -42,7 +42,7 @@ const FALLBACK_PROVIDERS: ProviderDef[] = [
     id: 'openrouter',
     name: 'OpenRouter',
     tier: 'free',
-    freeNote: ':free models — 50 requests/day.',
+    freeNote: ':free models, 50 requests/day.',
     signupUrl: 'https://openrouter.ai',
     requiresEnv: null,
     aliases: [],
@@ -550,7 +550,7 @@ export default function KeysPage() {
           role="alert"
           className="mt-5 flex flex-col gap-3 rounded-xl border border-red-500/30 bg-red-950/30 px-4 py-3 text-sm text-red-300 sm:flex-row sm:items-center sm:justify-between"
         >
-          <span>{sessionError} — your keys could not be loaded.</span>
+          <span>{sessionError}, so your keys could not be loaded.</span>
           <button type="button" onClick={refreshSession} className={BUTTON}>
             <RefreshCw size={14} />
             Retry
@@ -633,7 +633,7 @@ export default function KeysPage() {
           >
             This account predates encrypted key storage, so the server cannot show its key. Your
             existing gateway key still works. <strong>Regenerate key</strong> rotates it and
-            immediately invalidates the old one — update every client that uses it.
+            immediately invalidates the old one. Update every client that uses it.
           </div>
         )}
 
@@ -672,8 +672,8 @@ export default function KeysPage() {
                       </h2>
                       <p className="text-sm text-slate-500">
                         {tier === 'free'
-                          ? 'Recurring allowances — these keys keep working every day.'
-                          : 'One-time signup credit — a key stops working once the balance is spent.'}
+                          ? 'Recurring allowances: these keys keep working every day.'
+                          : 'One-time signup credit: a key stops working once the balance is spent.'}
                       </p>
                     </div>
 
@@ -744,7 +744,7 @@ export default function KeysPage() {
                                           <div className="flex flex-wrap items-center gap-2">
                                             {key.parked ? (
                                               <span className="text-xs text-amber-400">
-                                                Parked · back in {formatRetry(key.retry_after_ms)}
+                                                Parked, back in {formatRetry(key.retry_after_ms)}
                                               </span>
                                             ) : (
                                               <span className="inline-flex items-center gap-1.5 text-xs text-emerald-400">
@@ -830,7 +830,7 @@ export default function KeysPage() {
                                         }))
                                       }
                                       autoComplete="off"
-                                      className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-copper"
+                                      className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus-visible:border-copper"
                                     />
                                     <button
                                       type="submit"
@@ -897,7 +897,7 @@ export default function KeysPage() {
               required
               value={regenPassword}
               onChange={(e) => setRegenPassword(e.target.value)}
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-copper"
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus-visible:border-copper"
               autoComplete="current-password"
             />
           </div>
@@ -943,7 +943,7 @@ export default function KeysPage() {
               required
               value={currentPassword}
               onChange={(event) => setCurrentPassword(event.target.value)}
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-copper"
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus-visible:border-copper"
               autoComplete="current-password"
             />
           </div>
@@ -959,7 +959,7 @@ export default function KeysPage() {
               minLength={8}
               value={nextPassword}
               onChange={(event) => setNextPassword(event.target.value)}
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-copper"
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus-visible:border-copper"
               autoComplete="new-password"
             />
           </div>
@@ -975,7 +975,7 @@ export default function KeysPage() {
               minLength={8}
               value={confirmPassword}
               onChange={(event) => setConfirmPassword(event.target.value)}
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-copper"
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus-visible:border-copper"
               autoComplete="new-password"
             />
           </div>
@@ -1065,9 +1065,9 @@ function TestOutcome({ result }: { result: KeyTestResult }) {
   if (result.ok) {
     return (
       <p role="status" className="mt-2 text-xs leading-relaxed text-emerald-400">
-        Works — {result.model ?? 'a free model'} · {result.latency_ms} ms
+        Works: {result.model ?? 'a free model'}, {result.latency_ms} ms
         {result.prompt_tokens + result.completion_tokens > 0
-          ? ` · ${result.prompt_tokens + result.completion_tokens} tokens`
+          ? `, ${result.prompt_tokens + result.completion_tokens} tokens`
           : ''}
       </p>
     );
@@ -1076,7 +1076,7 @@ function TestOutcome({ result }: { result: KeyTestResult }) {
   return (
     <p role="alert" className="mt-2 text-xs leading-relaxed text-red-400">
       Failed
-      {result.http_status !== null ? ` (HTTP ${result.http_status})` : ''} —{' '}
+      {result.http_status !== null ? ` (HTTP ${result.http_status})` : ''}:{' '}
       {result.error ?? 'the provider rejected the key'}
     </p>
   );
@@ -1089,7 +1089,7 @@ function UsageStrip({ usage, unavailable }: { usage: UsageSummary | null; unavai
 
   const cells = [
     {
-      label: `Requests · ${usage?.window_days ?? 30}d`,
+      label: `Requests (${usage?.window_days ?? 30}d)`,
       value: usage ? formatCount(usage.requests) : null,
     },
     { label: 'Tokens', value: usage ? formatCount(usage.total_tokens) : null },
