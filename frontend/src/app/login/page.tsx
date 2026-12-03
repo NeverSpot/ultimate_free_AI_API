@@ -547,9 +547,8 @@ function LoginPageInner() {
               <div>
                 <h1 className="text-xl font-semibold text-slate-100">Check your email</h1>
                 <p aria-live="polite" className="mt-1 text-sm text-slate-400">
-                  We sent a 6-digit code to{' '}
-                  <span className="text-slate-200">{pendingEmail}</span>. The code expires in 10
-                  minutes.
+                  We sent a 6-digit code to <span className="text-slate-200">{pendingEmail}</span>.
+                  The code expires in 10 minutes.
                 </p>
 
                 {devCode && (
@@ -630,7 +629,10 @@ function LoginPageInner() {
 
                 <form onSubmit={onRegisterSubmit} noValidate className="mt-6 flex flex-col gap-4">
                   <div>
-                    <label htmlFor="register-username" className="mb-1 block text-sm text-slate-300">
+                    <label
+                      htmlFor="register-username"
+                      className="mb-1 block text-sm text-slate-300"
+                    >
                       Username
                     </label>
                     <input
@@ -646,9 +648,7 @@ function LoginPageInner() {
                       autoComplete="username"
                       aria-invalid={fieldErrors.registerUsername ? true : undefined}
                       aria-describedby={
-                        fieldErrors.registerUsername
-                          ? FIELD_IDS.registerUsername.error
-                          : undefined
+                        fieldErrors.registerUsername ? FIELD_IDS.registerUsername.error : undefined
                       }
                     />
                     <FieldError
@@ -704,9 +704,7 @@ function LoginPageInner() {
                       autoComplete="new-password"
                       aria-invalid={fieldErrors.registerPassword ? true : undefined}
                       aria-describedby={
-                        fieldErrors.registerPassword
-                          ? FIELD_IDS.registerPassword.error
-                          : undefined
+                        fieldErrors.registerPassword ? FIELD_IDS.registerPassword.error : undefined
                       }
                     />
                     <FieldError

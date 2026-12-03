@@ -82,9 +82,7 @@ export default function Home() {
           <div>
             <CodeBlock
               code={QUICKSTART}
-              label={
-                API_URL_IS_PLACEHOLDER ? 'python, replace the base URL' : 'python, openai sdk'
-              }
+              label={API_URL_IS_PLACEHOLDER ? 'python, replace the base URL' : 'python, openai sdk'}
             />
 
             <figure className="mt-6 rounded-xl border border-slate-800 bg-slate-900/40 p-4">

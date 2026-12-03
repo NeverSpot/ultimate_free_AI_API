@@ -46,22 +46,32 @@ body {
 @layer components {
   .h-field {
     width: 100%;
-    border-radius: 0.625rem;          /* 10px */
+    border-radius: 0.625rem; /* 10px */
     border: 1px solid var(--color-slate-700);
     background-color: var(--color-slate-950);
     padding: 0.5rem 0.75rem;
     color: var(--color-slate-100);
     font-size: 0.875rem;
     line-height: 1.5;
-    min-height: 2.5rem;               /* 40px */
+    min-height: 2.5rem; /* 40px */
     transition: border-color 120ms ease;
   }
-  .h-field::placeholder { color: var(--color-slate-500); }
-  .h-field:hover { border-color: var(--color-slate-600); }
-  .h-field:disabled { opacity: 0.55; cursor: not-allowed; }
-  .h-field[aria-invalid='true'] { border-color: var(--color-amber-500); }
+  .h-field::placeholder {
+    color: var(--color-slate-500);
+  }
+  .h-field:hover {
+    border-color: var(--color-slate-600);
+  }
+  .h-field:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+  .h-field[aria-invalid='true'] {
+    border-color: var(--color-amber-500);
+  }
 
-  .h-btn { /* shared box + 8 states; primary and quiet only recolour */
+  .h-btn {
+    /* shared box + 8 states; primary and quiet only recolour */
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -73,21 +83,59 @@ body {
     font-size: 0.875rem;
     font-weight: 600;
     cursor: pointer;
-    transition: background-color 120ms ease, border-color 120ms ease, opacity 120ms ease;
+    transition:
+      background-color 120ms ease,
+      border-color 120ms ease,
+      opacity 120ms ease;
   }
-  .h-btn:disabled { opacity: 0.5; cursor: not-allowed; }
-  .h-btn--primary { background-color: var(--color-copper); color: var(--color-ink); }
-  .h-btn--primary:hover:not(:disabled) { background-color: var(--color-copper-lift); }
-  .h-btn--primary:active:not(:disabled) { background-color: var(--color-copper-deep); }
-  .h-btn--quiet { background-color: transparent; border-color: var(--color-slate-700); color: var(--color-slate-200); }
-  .h-btn--quiet:hover:not(:disabled) { border-color: var(--color-slate-600); background-color: var(--color-slate-900); }
-  .h-btn--quiet:active:not(:disabled) { background-color: var(--color-slate-800); }
+  .h-btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+  .h-btn--primary {
+    background-color: var(--color-copper);
+    color: var(--color-ink);
+  }
+  .h-btn--primary:hover:not(:disabled) {
+    background-color: var(--color-copper-lift);
+  }
+  .h-btn--primary:active:not(:disabled) {
+    background-color: var(--color-copper-deep);
+  }
+  .h-btn--quiet {
+    background-color: transparent;
+    border-color: var(--color-slate-700);
+    color: var(--color-slate-200);
+  }
+  .h-btn--quiet:hover:not(:disabled) {
+    border-color: var(--color-slate-600);
+    background-color: var(--color-slate-900);
+  }
+  .h-btn--quiet:active:not(:disabled) {
+    background-color: var(--color-slate-800);
+  }
 
-  .h-alert { border-radius: 0.75rem; border: 1px solid; padding: 0.75rem 1rem; font-size: 0.875rem; line-height: 1.55; }
-  .h-alert--error { border-color: color-mix(in oklab, var(--color-red-500) 30%, transparent); background-color: color-mix(in oklab, var(--color-red-950) 30%, transparent); color: var(--color-red-300); }
-  .h-alert--ok { border-color: color-mix(in oklab, var(--color-emerald-500) 30%, transparent); background-color: color-mix(in oklab, var(--color-emerald-950) 30%, transparent); color: var(--color-emerald-300); }
+  .h-alert {
+    border-radius: 0.75rem;
+    border: 1px solid;
+    padding: 0.75rem 1rem;
+    font-size: 0.875rem;
+    line-height: 1.55;
+  }
+  .h-alert--error {
+    border-color: color-mix(in oklab, var(--color-red-500) 30%, transparent);
+    background-color: color-mix(in oklab, var(--color-red-950) 30%, transparent);
+    color: var(--color-red-300);
+  }
+  .h-alert--ok {
+    border-color: color-mix(in oklab, var(--color-emerald-500) 30%, transparent);
+    background-color: color-mix(in oklab, var(--color-emerald-950) 30%, transparent);
+    color: var(--color-emerald-300);
+  }
 
-  .h-num { font-variant-numeric: tabular-nums; }   /* every figure that compares */
+  .h-num {
+    font-variant-numeric: tabular-nums;
+  } /* every figure that compares */
 }
 
 /* ── Floor: overflow, focus, pressed state, selection, motion ──────── */
