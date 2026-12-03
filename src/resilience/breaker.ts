@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { readAsset } from '../lib/asset';
 import { healthTracker } from '../providers/health';
 
 /** The only three states the breaker may occupy. */
@@ -209,7 +208,7 @@ function isBreakerScriptName(value: string): value is BreakerScriptName {
  * A missing, duplicated, or unknown marker is a build error, not a runtime surprise.
  */
 function readScripts(): Record<BreakerScriptName, string> {
-  const source = readFileSync(join(__dirname, 'breaker.lua'), 'utf8');
+  const source = readAsset('breaker.lua', 'resilience');
   const scripts: Partial<Record<BreakerScriptName, string>> = {};
   const chunks = source.split(SCRIPT_TAG);
 

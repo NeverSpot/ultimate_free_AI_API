@@ -200,11 +200,91 @@ Two mechanisms keep a finite balance from being silently spent:
 2. `402` is in these providers' `authStatuses`, so an empty balance retires the credential and
    fails over instead of backing off and retrying a key that can never work again.
 
+### Paid subscription — same opt-in gate (DeepRelay, 2026-11-23)
+
+| Provider | Env var | Base URL | Free signal |
+|---|---|---|---|
+| DeepRelay | `DEEPRELAY_KEYS` | `https://api.deeprelay.ai/v1` | **none** — `is_free: null`, never auto-routed for a "free" request |
+
+DeepRelay is the first row with no free tier at all: a $0.99/month Base plan (500M input / 50M
+output tokens a month, 125M input in any rolling 7 days) with pay-as-you-go rates past the cap,
+across 18 chat, 20 image, 12 video and 1 embedding model. It sits in the `credit` tier because
+that tier is the *opt-in gate*, not a statement that the money is a signup gift: a key that can
+be spent must stay unpooled until an operator sets `ENABLE_CREDIT_PROVIDERS=1`. `402` retires
+the credential like the other opt-in rows, because an empty per-key balance cannot recover on
+retry.
+
+**Endpoints probed 2026-11-23, without a key.** `GET https://api.deeprelay.ai/v1/models` answers
+`200` with 51 rows when no `Authorization` header is sent, and `401` as soon as any bearer token
+is supplied; `POST /v1/chat/completions` answers `401` the same way. So the host, the `/v1` path
+and the bearer scheme are real, and a bad key classifies as `auth` instead of a 404 — but no chat
+call has ever completed from here, because this repository holds no `DEEPRELAY_KEYS` value.
+
+**The catalog mixes modalities.** Those 51 rows are 18 chat, 20 image, 12 video and 1 embedding,
+each carrying `modality`/`category`, a nested `pricing` object (`input_per_1m_tokens_cents`,
+`per_video_second_cents`, …) and no `free` flag of any kind. The generic adapter maps every row
+as a chat model with `is_free: null`, so all 51 reach the registry and the 33 non-chat ids are
+listed like chat models. Nothing routes to them — `null` is never chosen for a free request —
+and a chat call naming one fails upstream with a 4xx classified as `client`. Filtering discovery
+by `category === 'chat'` needs a per-provider adapter option that does not exist; it was left
+out rather than widening shared behaviour for the nineteen providers that cannot be tested here.
+
+Image and video are separate endpoints (`/v1/images/generations`, async `/v1/videos` jobs) that
+this gateway does not route at all — only chat and model discovery are wired.
+
+### Pay-as-you-go with a signup credit (HiAPI, 2026-11-23)
+
+| Provider | Env var | Base URL | Free signal |
+|---|---|---|---|
+| HiAPI | `HIAPI_KEYS` | `https://api.hiapi.ai/v1` | **none** — `is_free: null`; the only free money is a one-off 200-credit signup bonus (2,000 credits = $1, so about $0.10) |
+
+HiAPI is media-first with a text side: its public catalog lists 173 models, 18 of them text and
+155 image, video or audio behind an async `/v1/tasks` job API. Text models answer either
+`/v1/chat/completions` or `/v1/responses`, and this gateway speaks only Chat Completions — so of
+the 16 online text models, the 7 that are Responses-only (`deepseek-v4-pro`, `deepseek-v4.1-flash`,
+`deepseek-v4-flash-vision-exp`, the four `gpt-6*`/`gpt-6.1-*` ids) are unreachable through this
+row. These 9 are callable: `claude-opus-5-5`, `claude-opus-5-5@aws`, `deepseek-v4-flash`,
+`glm-5.3`, `grok-4.6`, `grok-4.7`, `kimi-k3`, `kimi-k3.1-pro`, `kimi-k3.1-pro-highspeed`. Two
+more, `claude-haiku-5-5` and `claude-sonnet-4-6`, are `coming_soon` in the vendor catalog and
+must not be called.
+
+**Probed 2026-11-23, without a key.** `GET https://api.hiapi.ai/v1/models` answers `401` with and
+without an `Authorization` header, and `POST /v1/chat/completions` answers `401` as well — the
+routes exist and reject any key this repository does not hold. The list this row will really see
+is therefore unobserved: everything above comes from the public catalog at
+<https://hiapi.ai/docs/models.json> (173 entries, 171 `online`), not from `/v1/models`.
+
+**Same filter caveat as DeepRelay.** That catalog is 92% media, and `/v1/models` is likely to list
+the same ids, so the registry may hold image, video and audio ids as chat models. `tier: 'credit'`
+plus `freeRule: 'unknown'` keep all of them out of free routing, and a chat call naming one fails
+upstream as a `client` error.
+
 Replicate does not speak `/chat/completions`: `ReplicateAdapter` posts to
 `/models/{owner}/{name}/predictions` with `Prefer: wait=60`, joins the canonical messages into
 one `prompt` plus `system_prompt`, and reports usage as `estimated` because the response has no
 token counts. A model whose input schema is not text-in/text-out returns 422 — an honest
 failure rather than a wrong answer.
+
+## Failure classification, verified live 2026-11-23
+
+Two upstream shapes were read as `client`, which is terminal: the caller was blamed and no other
+candidate was tried. Both are now classified by what they actually mean.
+
+| Upstream answer | Kind | What the router does |
+|---|---|---|
+| Token Harbor `402` "Your Pass allowance for this period is used up, ..." | `exhausted` | parks that credential for the RPW window, then fails over |
+| Token Harbor `429` "Your free allowance for ':free' models is used up, ..." | `exhausted` | same; matched from the message when the body carries no `type`/`code` signal |
+| NVIDIA `410` "... has reached its end of life ..." | `model_gone` | fails over without parking anything or tripping a breaker |
+| Token Harbor `402` "... isn't included in your current subscription" | `client` | terminal, and correctly so: that model is outside the plan |
+
+`model_gone` is no longer in `TERMINAL_KINDS` in `core/execute.ts`. A retired model says nothing
+about the credential or the provider, so the next candidate — another provider serving the same
+model, or the next free model — gets the request. Nothing is parked and the breaker records no
+failure, so a provider that retires one model does not lose its other routes.
+
+Evidence: with `tokenharbor/deepseek-v4.1-flash` (spent Pass) followed by `groq/openai/gpt-oss-20b`,
+`execute()` made both attempts, answered `"PONG"` from Groq, parked the Token Harbor credential for
+7 days, and recorded one breaker success with zero failures.
 
 ### Known gaps to close with real keys
 
