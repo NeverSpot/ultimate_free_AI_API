@@ -1,10 +1,9 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { readAsset } from '../lib/asset';
 import type { LimitPolicy, Window } from './policy';
 import { LEDGER_WINDOW_MS, enforcedWindows } from './policy';
 import type { LedgerClient, LedgerCommand } from './redis';
 
-const RESERVE_LUA = readFileSync(join(__dirname, 'ledger.lua'), 'utf8');
+const RESERVE_LUA = readAsset('ledger.lua', 'limits');
 
 /**
  * Shared adjustment script for `release` and `commit`.

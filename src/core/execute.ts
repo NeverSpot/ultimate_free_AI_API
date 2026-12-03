@@ -94,7 +94,6 @@ export interface AdapterMapEntry {
 
 const TERMINAL_KINDS: ReadonlySet<ErrorKind> = new Set([
   'auth',
-  'model_gone',
   'client',
   'too_long',
   'blocked',
@@ -399,6 +398,13 @@ export async function execute(
             });
             await parking.applyDecision(credential.id, decision, clock());
           }
+          continue;
+        }
+
+        // A model the provider has retired is neither this credential's fault nor the
+        // provider's: move on to the next candidate (another provider for the same model,
+        // or the next free model) without parking the key or tripping the breaker.
+        if (providerErr.kind === 'model_gone') {
           continue;
         }
 
@@ -743,6 +749,13 @@ export async function* executeStream(
             });
             await parking.applyDecision(credential.id, decision, clock());
           }
+          continue;
+        }
+
+        // A model the provider has retired is neither this credential's fault nor the
+        // provider's: move on to the next candidate (another provider for the same model,
+        // or the next free model) without parking the key or tripping the breaker.
+        if (providerErr.kind === 'model_gone') {
           continue;
         }
 

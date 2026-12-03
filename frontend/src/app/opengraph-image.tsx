@@ -1,6 +1,7 @@
 import { ImageResponse } from 'next/og';
+import { PALETTE } from '@/lib/palette';
 
-export const alt = 'Ultimate Free AI Endpoint — your free keys, pooled into one endpoint';
+export const alt = 'Ultimate Free AI Endpoint: your free keys, pooled into one endpoint';
 export const size = { width: 1200, height: 630 };
 export const contentType = 'image/png';
 
@@ -13,14 +14,14 @@ export default function OpengraphImage() {
         display: 'flex',
         flexDirection: 'column',
         justifyContent: 'space-between',
-        background: '#02090b',
+        background: PALETTE.ground,
         padding: '72px',
-        color: '#e6e6e6',
+        color: PALETTE.ink,
       }}
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: '16px', fontSize: '28px' }}>
-        <div style={{ width: '20px', height: '20px', background: '#b87333' }} />
-        <span style={{ color: '#9aa6aa' }}>Ultimate Free AI Endpoint</span>
+        <div style={{ width: '20px', height: '20px', background: PALETTE.copper }} />
+        <span style={{ color: PALETTE.muted }}>Ultimate Free AI Endpoint</span>
       </div>
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: '28px' }}>
@@ -35,10 +36,10 @@ export default function OpengraphImage() {
           }}
         >
           <span>Your free keys, pooled into&nbsp;</span>
-          <span style={{ color: '#b87333' }}>one endpoint.</span>
+          <span style={{ color: PALETTE.copper }}>one endpoint.</span>
         </div>
-        <div style={{ fontSize: '30px', color: '#9aa6aa' }}>
-          OpenAI-compatible · self-hosted · capacity-aware failover
+        <div style={{ fontSize: '30px', color: PALETTE.muted }}>
+          OpenAI-compatible, self-hosted, capacity-aware failover
         </div>
       </div>
     </div>,

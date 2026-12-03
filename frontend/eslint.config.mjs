@@ -13,6 +13,8 @@ const eslintConfig = defineConfig([
     'build/**',
     'next-env.d.ts',
     'frontend/**',
+    // Netlify writes its own build under here; it is already gitignored.
+    '.netlify/**',
   ]),
 ]);
 

@@ -289,6 +289,32 @@ export const PROVIDER_SPECS: readonly ProviderSpec[] = [
     signupUrl: 'https://replicate.com',
     docsUrl: 'https://replicate.com/docs',
   },
+  {
+    id: 'deeprelay',
+    name: 'DeepRelay',
+    tier: 'credit',
+    wire: 'openai',
+    baseUrl: 'https://api.deeprelay.ai/v1',
+    keyEnvVar: 'DEEPRELAY_KEYS',
+    freeRule: { kind: 'unknown' },
+    freeNote: 'No free tier: $0.99/month Base plan or pay-as-you-go. Opt-in only.',
+    signupUrl: 'https://deeprelay.ai',
+    docsUrl: 'https://deeprelay.ai/docs',
+    aliases: ['deeprelay-ai'],
+  },
+  {
+    id: 'hiapi',
+    name: 'HiAPI',
+    tier: 'credit',
+    wire: 'openai',
+    baseUrl: 'https://api.hiapi.ai/v1',
+    keyEnvVar: 'HIAPI_KEYS',
+    freeRule: { kind: 'unknown' },
+    freeNote: 'One-off 200 credits at signup (about $0.10), then pay-as-you-go.',
+    signupUrl: 'https://hiapi.ai/en/sign',
+    docsUrl: 'https://hiapi.ai/docs/',
+    aliases: ['hi-api'],
+  },
 ];
 
 /** Enable credit-backed providers. Off unless explicitly set to `1`. */

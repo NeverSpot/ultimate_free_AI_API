@@ -20,6 +20,11 @@ export interface LedgerCommandDefinition {
 export interface LedgerClient {
   defineCommand(name: string, definition: LedgerCommandDefinition): LedgerCommand;
   disconnect(): void;
+  /**
+   * Liveness round-trip for `/healthz`. Optional so the hermetic fakes in the unit
+   * tests stay structurally valid; the real client always provides it.
+   */
+  ping?(): Promise<string>;
 }
 
 /**
@@ -54,6 +59,9 @@ export function createLedgerClient(
         throw new Error(`createLedgerClient: command "${name}" was not registered`);
       }
       return command.bind(redis);
+    },
+    async ping() {
+      return redis.ping();
     },
     disconnect() {
       redis.disconnect();

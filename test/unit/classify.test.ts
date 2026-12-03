@@ -330,3 +330,77 @@ test('classify: ERROR_PROFILES covers the four adapter ids', () => {
     assert.ok(ERROR_PROFILES[id] !== undefined);
   }
 });
+
+for (const provider of ['deeprelay', 'hiapi']) {
+  test(`classify: a 402 on ${provider} retires the credential instead of backing off`, () => {
+    const err = classify(402, { error: { message: 'insufficient balance' } }, { provider });
+    assert.equal(err.kind, 'auth');
+    assert.ok(ERROR_PROFILES[provider]?.authStatuses.includes(402));
+  });
+}
+
+test('classify: a spent TokenHarbor Pass allowance on a 402 is exhausted, so the router fails over', () => {
+  const err = classify(
+    402,
+    {
+      error: {
+        message:
+          'Your Pass allowance for this period is used up, and your account is set not to ' +
+          'spend wallet balance beyond it. Turn on "Keep working" to keep going.',
+      },
+    },
+    { provider: 'tokenharbor' },
+  );
+
+  assert.equal(err.kind, 'exhausted');
+  assert.equal(err.status, 402);
+});
+
+test('classify: a TokenHarbor model outside the Pass stays a client error', () => {
+  const err = classify(
+    402,
+    {
+      error: {
+        message:
+          "'claude-sonnet-4.6' isn't included in your current subscription (Agent Pass). " +
+          'Your Pass itself is fine and nothing was charged.',
+      },
+    },
+    { provider: 'tokenharbor' },
+  );
+
+  assert.equal(err.kind, 'client');
+});
+
+test('classify: a spent TokenHarbor :free allowance is exhausted from the message alone', () => {
+  const err = classify(
+    429,
+    {
+      error: {
+        message:
+          "Your free allowance for ':free' models is used up. It comes back on 23 Nov 2026 " +
+          "at 22:31 UTC. Your account is not limited: remove ':free' from the model id.",
+      },
+    },
+    { provider: 'tokenharbor' },
+  );
+
+  assert.equal(err.kind, 'exhausted');
+});
+
+test('classify: an NVIDIA end-of-life 410 marks the model gone instead of blaming the caller', () => {
+  const err = classify(
+    410,
+    {
+      error: {
+        message:
+          "The model 'deepseek-ai/deepseek-v4.1-flash' has reached its end of life on " +
+          '2026-11-16T08:00:00Z and is no longer available.',
+      },
+    },
+    { provider: 'nvidia' },
+  );
+
+  assert.equal(err.kind, 'model_gone');
+  assert.equal(err.status, 410);
+});

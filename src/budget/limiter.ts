@@ -1,9 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import type { DbExecutor } from '../db/client';
+import { readAsset } from '../lib/asset';
 
-const RESERVE_LUA = readFileSync(join(__dirname, 'reserve.lua'), 'utf8');
+const RESERVE_LUA = readAsset('reserve.lua', 'budget');
 const BUDGET_COMMAND = 'gatewayBudgetScript';
 
 export interface BudgetSnapshot {

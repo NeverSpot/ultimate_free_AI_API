@@ -9,6 +9,12 @@ export interface Config {
   nodeEnv: string;
   sseHeadersEnabled?: boolean;
   corsOrigin?: string;
+  /**
+   * Parent domain for the session cookie, e.g. "example.com" when the frontend
+   * and API live on different subdomains. Unset keeps the host-only
+   * SameSite=Strict cookie.
+   */
+  cookieDomain?: string;
   /** HS256 secret for the httpOnly session cookie. Optional outside production. */
   jwtSecret?: string;
   googleClientId?: string;
@@ -108,6 +114,7 @@ export function loadConfig(raw: NodeJS.ProcessEnv): Config {
       : true;
 
   const corsOrigin = raw.CORS_ORIGIN?.trim() || DEFAULT_CORS_ORIGIN;
+  const cookieDomain = readOptionalDomain(raw.COOKIE_DOMAIN, 'COOKIE_DOMAIN', problems);
 
   const jwtSecret = raw.JWT_SECRET?.trim() || undefined;
   if (jwtSecret === undefined && nodeEnv === 'production') {
@@ -176,15 +183,19 @@ export function loadConfig(raw: NodeJS.ProcessEnv): Config {
     problems.push('GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET must be set together');
   }
 
+  // A username without a password (or the reverse) is always a mistake, in every
+  // environment: nodemailer then connects anonymously, `verify()` reports OK, and
+  // the first real send fails with a 5xx after the app already looked healthy.
+  if (mailTransport === 'smtp' && (smtpUser === undefined) !== (smtpPass === undefined)) {
+    problems.push('SMTP_USER and SMTP_PASS must be set together');
+  }
+
   if (nodeEnv === 'production') {
     if (mailTransport === 'console') {
       problems.push('MAIL_TRANSPORT must be smtp or resend in production');
     }
     if (mailTransport === 'smtp' && smtpHost === undefined) {
       problems.push('SMTP_HOST is required when MAIL_TRANSPORT=smtp');
-    }
-    if (mailTransport === 'smtp' && (smtpUser === undefined) !== (smtpPass === undefined)) {
-      problems.push('SMTP_USER and SMTP_PASS must be set together');
     }
     if (mailTransport === 'resend' && resendApiKey === undefined) {
       problems.push('RESEND_API_KEY is required when MAIL_TRANSPORT=resend');
@@ -208,6 +219,7 @@ export function loadConfig(raw: NodeJS.ProcessEnv): Config {
     nodeEnv,
     sseHeadersEnabled,
     corsOrigin,
+    cookieDomain,
     jwtSecret,
     googleClientId,
     googleClientSecret,
@@ -230,6 +242,27 @@ export function loadConfig(raw: NodeJS.ProcessEnv): Config {
     otpPepper,
     appName: APP_NAME,
   };
+}
+
+function readOptionalDomain(
+  value: string | undefined,
+  key: string,
+  problems: string[],
+): string | undefined {
+  const trimmed = value?.trim() ?? '';
+  if (trimmed === '') {
+    return undefined;
+  }
+  // Bare host only: no scheme, no path, no port. A leading dot is tolerated.
+  if (
+    !/^\.?[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$/.test(
+      trimmed,
+    )
+  ) {
+    problems.push(`${key} must be a bare domain like example.com (got "${trimmed}")`);
+    return undefined;
+  }
+  return trimmed;
 }
 
 function readPositiveInt(

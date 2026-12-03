@@ -12,6 +12,7 @@ import type {
 } from '../../src/models/email-verification';
 import type { Mailer, MailMessage } from '../../src/lib/mailer';
 import { verifyPassword as verifyScrypt } from '../../src/lib/crypto';
+import { verifyJwt } from '../../src/lib/jwt';
 import { MockProviderAdapter } from '../../src/providers/mock';
 import type { Credential } from '../../src/providers/types';
 
@@ -149,7 +150,7 @@ function createFakeUserStore(options: { legacyUsernames?: Iterable<string> } = {
   async function verifyPassword(
     username: string,
     password: string,
-  ): Promise<{ id: string; username: string; email: string } | null> {
+  ): Promise<{ id: string; username: string; email: string; token_version?: number } | null> {
     const user = usersByName.get(username);
     // OAuth-only rows have a null hash and must never authenticate by password.
     if (!user || user.password_hash === null) return null;
@@ -159,7 +160,14 @@ function createFakeUserStore(options: { legacyUsernames?: Iterable<string> } = {
       user.password_hash === 'fake-hash'
         ? passwords.get(username) === password
         : await verifyScrypt(password, user.password_hash);
-    return ok ? { id: user.id, username: user.username, email: user.email } : null;
+    return ok
+      ? {
+          id: user.id,
+          username: user.username,
+          email: user.email,
+          token_version: user.token_version ?? 0,
+        }
+      : null;
   }
 
   async function setGatewayApiKeyHash(userId: string): Promise<string> {
@@ -177,6 +185,14 @@ function createFakeUserStore(options: { legacyUsernames?: Iterable<string> } = {
     return plaintextByUserId.get(userId) ?? null;
   }
 
+  async function updatePassword(): Promise<never> {
+    throw new Error('updatePassword is not exercised by the auth route tests');
+  }
+
+  async function bumpTokenVersion(): Promise<never> {
+    throw new Error('bumpTokenVersion is not exercised by the auth route tests');
+  }
+
   return {
     createUser,
     createUserWithHash,
@@ -189,6 +205,8 @@ function createFakeUserStore(options: { legacyUsernames?: Iterable<string> } = {
     markEmailVerified,
     setGatewayApiKeyHash,
     getGatewayApiKey,
+    updatePassword,
+    bumpTokenVersion,
   };
 }
 
@@ -280,6 +298,7 @@ function createFakeMailer(): FakeMailer {
       const match = /^(\d{6})\b/.exec(message.subject);
       if (match?.[1]) codes.set(message.to.toLowerCase(), match[1]);
     },
+    verify: async () => undefined,
   };
 }
 
@@ -311,6 +330,15 @@ function post(app: FastifyInstance, url: string, payload: unknown) {
     headers: { 'content-type': 'application/json' },
     payload: payload as string,
   });
+}
+
+/** Decode the session cookie a route just set, so tests can inspect its claims. */
+function decodeJwtCookie(header: unknown): { tv?: number } {
+  const match = /^jwt=([^;]+)/.exec(String(header ?? ''));
+  assert.ok(match, 'a jwt cookie must be set');
+  const payload = verifyJwt(match![1]!, config.jwtSecret!);
+  assert.ok(payload, 'the session cookie must verify');
+  return payload!;
 }
 
 /** Drive the two-step signup the way the UI does: start, read the mail, verify. */
@@ -631,6 +659,33 @@ describe('POST /v1/auth/login and /v1/auth/regenerate-key', () => {
         password: 'wrong-password',
       });
       assert.equal(bad.statusCode, 401, bad.body);
+    } finally {
+      await harness.app.close();
+    }
+  });
+
+  test('session cookies carry the user token version', async () => {
+    const harness = makeHarness(createFakeUserStore());
+    try {
+      const registered = await register(harness, {
+        username: 'frank',
+        email: 'frank@example.com',
+        password: 'password123',
+      });
+      assert.equal(registered.verify?.statusCode, 201, registered.verify?.body);
+
+      const login = await post(harness.app, '/v1/auth/login', {
+        username: 'frank',
+        password: 'password123',
+      });
+      assert.equal(login.statusCode, 200, login.body);
+
+      // Both the signup cookie and the login cookie must carry tv. Without it a
+      // session minted after a reset would look stale on its very next request,
+      // because the middleware reads a missing tv as 0.
+      for (const response of [registered.verify!, login]) {
+        assert.equal(decodeJwtCookie(response.headers['set-cookie']).tv, 0);
+      }
     } finally {
       await harness.app.close();
     }

@@ -3,7 +3,7 @@ import { test, describe, beforeEach } from 'node:test';
 import { NvidiaNimAdapter } from '../../src/providers/nvidia-nim';
 import type { Credential } from '../../src/providers/types';
 import { ProviderError } from '../../src/core/errors';
-import type { CanonicalRequest } from '../../src/core/types';
+import type { CanonicalChunk, CanonicalRequest } from '../../src/core/types';
 
 const NOW = 1_731_250_000_000;
 const BASE_URL = 'https://integrate.api.nvidia.com/v1';
@@ -63,6 +63,45 @@ function makeModelListResponse(models: Array<{ id: string; owned_by: string }> =
       owned_by: m.owned_by,
     })),
   };
+}
+
+const encoder = new TextEncoder();
+
+/** One `data:` frame of the OpenAI SSE dialect, as an upstream sends it. */
+function sseFrame(payload: Record<string, unknown>): string {
+  return `data: ${JSON.stringify(payload)}\n\n`;
+}
+
+/** A body that hands out one part per read, so frames arrive incrementally. */
+function sseStream(parts: readonly Uint8Array[]): ReadableStream<Uint8Array> {
+  let index = 0;
+  return new ReadableStream<Uint8Array>({
+    pull(controller) {
+      const part = parts[index];
+      index += 1;
+      if (part === undefined) {
+        controller.close();
+        return;
+      }
+      controller.enqueue(part);
+    },
+  });
+}
+
+/** A 200 `text/event-stream` response whose body is `body`. */
+function sseResponse(body: string): Response {
+  return new Response(sseStream([encoder.encode(body)]), {
+    status: 200,
+    headers: { 'content-type': 'text/event-stream' },
+  });
+}
+
+async function collectChunks(iterable: AsyncIterable<CanonicalChunk>): Promise<CanonicalChunk[]> {
+  const chunks: CanonicalChunk[] = [];
+  for await (const chunk of iterable) {
+    chunks.push(chunk);
+  }
+  return chunks;
 }
 
 describe('nvidia adapter', () => {
@@ -205,19 +244,24 @@ describe('nvidia adapter', () => {
       { id: 'deepseek-ai/deepseek-v4.1-flash', owned_by: 'deepseek-ai' },
       { id: '01-ai/yi-large', owned_by: '01-ai' },
       { id: 'nvidia/embed-qa-4', owned_by: 'nvidia' },
+      // A PII extractor: free by every price signal, and the id the router picked
+      // when it returned 422 to a real chat completion.
+      { id: 'fastino/gliner2-pii', owned_by: 'fastino' },
     ]);
     fetchMock = async () => new Response(JSON.stringify(modelsData), { status: 200 });
     adapter = new NvidiaNimAdapter({ baseUrl: BASE_URL, fetchImpl: fetchMock });
 
     const models = await adapter.listModels(makeCredential());
 
-    assert.equal(models.length, 3);
+    assert.equal(models.length, 4);
     assert.ok(models[0] !== undefined);
     assert.ok(models[1] !== undefined);
     assert.ok(models[2] !== undefined);
+    assert.ok(models[3] !== undefined);
     const model0 = models[0]!;
     const model1 = models[1]!;
     const model2 = models[2]!;
+    const model3 = models[3]!;
     assert.equal(model0.id, 'deepseek-ai/deepseek-v4.1-flash');
     assert.equal(model0.provider, 'nvidia');
     assert.equal(model0.owned_by, 'deepseek-ai');
@@ -229,6 +273,10 @@ describe('nvidia adapter', () => {
     assert.equal(model2.id, 'nvidia/embed-qa-4');
     assert.equal(model2.is_free, null);
     assert.notEqual(model2.is_free, false);
+    // Non-chat model (PII extractor) stays null
+    assert.equal(model3.id, 'fastino/gliner2-pii');
+    assert.equal(model3.is_free, null);
+    assert.notEqual(model3.is_free, false);
   });
 
   test('nvidia adapter: listModels marks custom baseUrl models as is_free null', async () => {
@@ -258,16 +306,79 @@ describe('nvidia adapter', () => {
     }
   });
 
-  test('nvidia adapter: stream() rejects with unsupported', async () => {
+  test('nvidia adapter: stream() yields chunks and sends the chat request with stream: true', async () => {
+    const sseBody = [
+      sseFrame({
+        id: 'chatcmpl-stream-1',
+        model: 'deepseek-ai/deepseek-v4.1-flash',
+        created: 1_750_000_000,
+        choices: [{ index: 0, delta: { role: 'assistant', content: '' }, finish_reason: null }],
+      }),
+      sseFrame({
+        id: 'chatcmpl-stream-1',
+        model: 'deepseek-ai/deepseek-v4.1-flash',
+        created: 1_750_000_000,
+        choices: [{ index: 0, delta: { content: 'Hello' }, finish_reason: null }],
+      }),
+      sseFrame({
+        id: 'chatcmpl-stream-1',
+        model: 'deepseek-ai/deepseek-v4.1-flash',
+        created: 1_750_000_000,
+        choices: [{ index: 0, delta: { content: ' there' }, finish_reason: 'stop' }],
+      }),
+      'data: [DONE]\n\n',
+    ].join('');
+    fetchMock = async (input: string | URL | Request, init?: RequestInit) => {
+      const url =
+        typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      capturedRequests.push({ url, init: init ?? {} });
+      return sseResponse(sseBody);
+    };
+    adapter = new NvidiaNimAdapter({ baseUrl: BASE_URL, fetchImpl: fetchMock });
+
+    assert.equal(adapter.supportsStreaming, true);
+
+    const cred = makeCredential('cred-stream');
+    const chunks = await collectChunks(adapter.stream(makeReq({ temperature: 0.2 }), cred));
+
+    assert.deepEqual(
+      chunks.map((chunk) => chunk.delta.content),
+      ['', 'Hello', ' there'],
+    );
+    assert.equal(chunks[0]!.id, 'chatcmpl-stream-1');
+    assert.equal(chunks[2]!.finish_reason, 'stop');
+
+    assert.equal(capturedRequests.length, 1);
+    const request = capturedRequests[0]!;
+    assert.equal(request.url, `${BASE_URL}/chat/completions`);
+    assert.equal(request.init.method, 'POST');
+    const headers = request.init.headers as Record<string, string>;
+    assert.equal(headers.Authorization, `Bearer ${cred.secret}`);
+    assert.equal(headers.Accept, 'text/event-stream');
+    // chat() sends no extra provider headers, so stream() must not invent any.
+    assert.deepEqual(Object.keys(headers).sort(), ['Accept', 'Authorization', 'Content-Type']);
+
+    const sent = JSON.parse(request.init.body as string) as Record<string, unknown>;
+    assert.equal(sent.model, 'deepseek-ai/deepseek-v4.1-flash');
+    assert.equal(sent.temperature, 0.2);
+    assert.deepEqual(sent.messages, [{ role: 'user', content: 'Hello' }]);
+    assert.equal(sent.stream, true);
+    assert.equal('stream_options' in sent, false);
+  });
+
+  test('nvidia adapter: stream() classifies a 401 exactly like chat()', async () => {
+    const errorBody = { status: 401, title: 'Unauthorized', detail: 'Invalid JWT serialization' };
+    fetchMock = async () => new Response(JSON.stringify(errorBody), { status: 401 });
+    adapter = new NvidiaNimAdapter({ baseUrl: BASE_URL, fetchImpl: fetchMock });
+
     try {
-      for await (const _chunk of adapter.stream(makeReq(), makeCredential())) {
-        assert.fail('Should not yield');
-      }
+      await collectChunks(adapter.stream(makeReq(), makeCredential()));
       assert.fail('Expected ProviderError');
     } catch (err) {
       assert.ok(err instanceof ProviderError);
-      assert.equal(err.kind, 'unsupported');
-      assert.match(err.message, /streaming not supported/i);
+      assert.equal(err.kind, 'auth');
+      assert.equal(err.status, 401);
+      assert.equal(err.provider, 'nvidia');
     }
   });
 

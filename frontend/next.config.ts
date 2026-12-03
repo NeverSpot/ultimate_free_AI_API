@@ -23,6 +23,10 @@ const nextConfig: NextConfig = {
   cacheComponents: true,
   // Produces .next/standalone for the runtime image; without it the container
   // needs the full node_modules tree and the image triples in size.
+  //
+  // Required by BOTH deploy paths: the Docker image copies .next/standalone, and
+  // Netlify's Next runtime (v5) builds its server handler from that same tree.
+  // A stale standalone directory breaks packaging, so clear .next before a build.
   output: 'standalone',
   partialPrefetching: true,
   async rewrites() {

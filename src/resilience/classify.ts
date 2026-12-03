@@ -268,8 +268,20 @@ function isOpenRouterInvalidModel(parsed: ParsedError): boolean {
   return parsed.code === undefined || typeof parsed.code === 'number';
 }
 
+/**
+ * Token Harbor names a spent allowance two ways: a `free_tier_limit_reached` type/code on
+ * the `:free` tier, and a plain 402 whose body carries only prose once the paid Pass is
+ * spent ("Your Pass allowance for this period is used up, ..."). The prose pattern is
+ * anchored, so an unrelated message cannot claim an exhausted allowance.
+ */
+const TOKENHARBOR_ALLOWANCE_PATTERN = /^Your (?:free|Pass) allowance\b[^.]* is used up\b/;
+
 function isTokenHarborAllowance(parsed: ParsedError): boolean {
-  return parsed.type === ALLOWANCE_SIGNAL || parsed.code === ALLOWANCE_SIGNAL;
+  if (parsed.type === ALLOWANCE_SIGNAL || parsed.code === ALLOWANCE_SIGNAL) {
+    return true;
+  }
+  const message = parsed.message?.trim();
+  return message !== undefined && TOKENHARBOR_ALLOWANCE_PATTERN.test(message);
 }
 
 const GENERIC_PROFILE: ErrorProfile = {
@@ -325,14 +337,17 @@ const CREDIT_IDS = [
   'hyperbolic',
   'huggingface',
   'replicate',
+  'deeprelay',
+  'hiapi',
 ] as const;
 
 /** Per-adapter quirks. `generic` is the fallback for an unknown provider id. */
 export const ERROR_PROFILES: Record<string, ErrorProfile> = {
   nvidia: {
     authStatuses: [401, 403],
-    // The body is plain text on NVIDIA, so 404 is enough on its own.
-    modelGoneStatuses: [404],
+    // The body is plain text on NVIDIA, so 404 is enough on its own. A model that reached
+    // end of life answers 410 with that sentence: a gone model, not the caller's mistake.
+    modelGoneStatuses: [404, 410],
   },
   openrouter: {
     // 402 is per-credential funding state: retrying the same key never succeeds.
@@ -379,8 +394,11 @@ function classifyKind(
     return { kind: signal };
   }
 
-  // 2. Free-allowance exhaustion is not ordinary throttling. The header is a lie here.
-  if (status === 429 && profile.isAllowance?.(parsed) === true) {
+  // 2. Free-allowance exhaustion is neither ordinary throttling nor the caller's fault:
+  //    the credential must be parked and the request must fail over. The header is a lie
+  //    here. Token Harbor reports it as 429 on the `:free` tier and as 402 on the paid
+  //    Pass, so both statuses consult the profile's allowance predicate.
+  if ((status === 429 || status === 402) && profile.isAllowance?.(parsed) === true) {
     return { kind: 'exhausted' };
   }
 

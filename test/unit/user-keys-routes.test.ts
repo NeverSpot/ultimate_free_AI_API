@@ -49,6 +49,8 @@ function fakeUserStore(): UserModel {
       throw new Error('not used');
     },
     getGatewayApiKey: async () => 'gk_test-key',
+    updatePassword: async () => undefined,
+    bumpTokenVersion: async () => undefined,
   };
 }
 

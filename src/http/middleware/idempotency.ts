@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import type { FastifyReply, FastifyRequest } from 'fastify';
+import type { FastifyReply } from 'fastify';
 import { ApiError } from '../errors';
 
 export interface StoredResponse {
@@ -476,22 +476,4 @@ export function replayResponse(reply: FastifyReply, stored: StoredResponse): Fas
   reply.header('idempotency-replay', 'true');
   reply.header('x-idempotency-replay', 'true');
   return reply.status(stored.statusCode).send(stored.body);
-}
-
-export function createIdempotencyPreHandler(service: IdempotencyService) {
-  return async (req: FastifyRequest, reply: FastifyReply) => {
-    const key = extractIdempotencyKey(req.headers);
-    if (!key) return;
-    const decision = await service.process(key, { signal: req.raw.signal ?? req.signal });
-    if (decision.type === 'replay') {
-      return replayResponse(reply, decision.response);
-    }
-    (
-      req as unknown as { idempotencyContext?: { key: string; token: string; completed: boolean } }
-    ).idempotencyContext = {
-      key,
-      token: decision.lockToken,
-      completed: false,
-    };
-  };
 }

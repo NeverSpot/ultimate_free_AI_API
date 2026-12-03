@@ -5,10 +5,13 @@ import { buildServer } from './http/server';
 import { createUserModel } from './models/user';
 import { createUserProviderKeyModel } from './models/user-provider-key';
 import { createEmailVerificationModel } from './models/email-verification';
+import { createPasswordResetModel } from './models/password-reset';
+import { createAuthRateLimitModel } from './models/auth-rate-limit';
 import { createOAuthAccountModel } from './models/oauth-account';
 import { createMailer } from './lib/mailer';
 import { createUsageModel } from './models/usage';
 import { AccountingStore } from './telemetry/store';
+import { createLedgerClient } from './limits/redis';
 import { MockProviderAdapter } from './providers/mock';
 import { defaultAdapters } from './providers/defaults';
 import type { Credential } from './providers/types';
@@ -34,6 +37,11 @@ async function main(): Promise<void> {
   const userStore = createUserModel(db, config.encryptionKey);
   const providerKeyStore = createUserProviderKeyModel(db, config.encryptionKey);
   const emailVerificationStore = createEmailVerificationModel(db);
+  const passwordResetStore = createPasswordResetModel(db);
+  // Fixed windows for the two unauthenticated password routes. Literals, not new
+  // env vars: the beta has no ops knob for these, and reusing the OTP policy would
+  // tie two unrelated lifetimes together. 10 hits / 15 min per IP.
+  const authRateLimit = createAuthRateLimitModel(db, { windowSeconds: 900, maxPerWindow: 10 });
   const oauthAccounts = createOAuthAccountModel(db, config.encryptionKey);
   // Request accounting feeds the keys dashboard's usage strip. Batched so a
   // chat response never waits on an insert; flushed and closed on shutdown.
@@ -64,6 +72,12 @@ async function main(): Promise<void> {
     findUserByGatewayKey: (hash) => userStore.findByGatewayApiKeyHash(hash),
   });
 
+  // Redis is optional, and the switch is purely data-driven: with REDIS_URL set the
+  // ledger/budget/breaker run against that server, so limits are actually enforced;
+  // without it the router keeps its hermetic pass-through fallback.
+  const redisUrl = process.env.REDIS_URL?.trim() ?? '';
+  const redisClient = redisUrl === '' ? undefined : createLedgerClient(redisUrl);
+
   const app = buildServer({
     config,
     provider,
@@ -78,14 +92,42 @@ async function main(): Promise<void> {
     accountingStore,
     providerKeyStore,
     emailVerificationStore,
+    passwordResetStore,
+    authRateLimit,
     oauthAccounts,
     mailer,
     gatewayKeyAuth,
+    ...(redisClient === undefined
+      ? {}
+      : {
+          ledgerClient: redisClient,
+          breakerClient: redisClient,
+        }),
+    // Both dependencies are fatal: without the ledger the pool is over-served, and
+    // without Postgres nothing can be stored. `/healthz` answers 503 when either is
+    // down, so a managed database that silently stopped resolving cannot look healthy.
+    probes: {
+      postgres: async (): Promise<'ok' | 'down'> => {
+        try {
+          return (await db.query('select 1 as ok')).rowCount === 1 ? 'ok' : 'down';
+        } catch {
+          return 'down';
+        }
+      },
+      ...(redisClient === undefined
+        ? {}
+        : {
+            redis: async (): Promise<'ok' | 'down'> =>
+              (await redisClient.ping?.()) === 'PONG' ? 'ok' : 'down',
+          }),
+    },
   });
 
   const shutdown = async (signal: string): Promise<void> => {
     app.log.info({ signal }, 'shutting down');
     await app.close();
+    // The router only auto-closes a client it created itself; this one is ours.
+    redisClient?.disconnect();
     await accountingStore.close();
     await db.close();
     process.exit(0);

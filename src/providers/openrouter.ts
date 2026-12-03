@@ -1,14 +1,10 @@
 import { newRequestId } from '../core/ids';
-import type {
-  CanonicalChunk,
-  CanonicalRequest,
-  CanonicalResponse,
-  FinishReason,
-  Usage,
-} from '../core/types';
+import type { CanonicalChunk, CanonicalRequest, CanonicalResponse, Usage } from '../core/types';
 import type { Credential, ModelInfo, ProviderAdapter, ProviderId } from './types';
 import { ProviderError } from '../core/errors';
 import { ERROR_PROFILES, classifyStatus, parseErrorBody } from '../resilience/classify';
+import { mapChatFinishReason, streamOpenAiChat } from './openai-sse';
+import { isNonChatModelId } from './openai-compatible';
 
 /** The one OpenRouter endpoint. OpenAI-compatible. */
 const DEFAULT_BASE_URL = 'https://openrouter.ai/api/v1';
@@ -117,7 +113,7 @@ function isAbortError(error: unknown): boolean {
 /** OpenRouter provider adapter (OpenAI-compatible). */
 export class OpenRouterAdapter implements ProviderAdapter {
   readonly id: ProviderId = 'openrouter';
-  readonly supportsStreaming = false;
+  readonly supportsStreaming = true;
 
   private readonly baseUrl: string;
   private readonly fetchImpl: typeof fetch;
@@ -146,19 +142,6 @@ export class OpenRouterAdapter implements ProviderAdapter {
     };
   }
 
-  private mapFinishReason(reason: string | null): FinishReason {
-    switch (reason) {
-      case 'stop':
-        return 'stop';
-      case 'length':
-        return 'length';
-      case 'content_filter':
-        return 'content_filter';
-      default:
-        return 'error';
-    }
-  }
-
   private async send(url: string, init: RequestInit): Promise<Response> {
     try {
       return await this.fetchImpl(url, init);
@@ -171,6 +154,14 @@ export class OpenRouterAdapter implements ProviderAdapter {
       }
       throw error;
     }
+  }
+
+  /** The headers both paths send; the reader adds `Accept` itself. */
+  private headers(cred: Credential): Record<string, string> {
+    return {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${cred.secret}`,
+    };
   }
 
   async chat(
@@ -188,10 +179,7 @@ export class OpenRouterAdapter implements ProviderAdapter {
 
     const response = await this.send(`${this.baseUrl}/chat/completions`, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${cred.secret}`,
-      },
+      headers: this.headers(cred),
       body: JSON.stringify(body),
       signal,
     });
@@ -250,23 +238,32 @@ export class OpenRouterAdapter implements ProviderAdapter {
             // Reasoning-only replies carry `content: null`; keep it null, never "".
             content: choice.message.content ?? null,
           },
-          finish_reason: this.mapFinishReason(choice.finish_reason),
+          finish_reason: mapChatFinishReason(choice.finish_reason),
         },
       ],
       usage,
     };
   }
 
+  /**
+   * Stream a chat completion through the shared OpenAI-dialect reader.
+   *
+   * The reader owns the POST, framing, abort and error classification; this adapter
+   * contributes only what `chat()` sends, with `stream` hard-set to `true`.
+   */
   async *stream(
-    _req: CanonicalRequest,
-    _cred: Credential,
-    _signal?: AbortSignal,
+    req: CanonicalRequest,
+    cred: Credential,
+    signal?: AbortSignal,
   ): AsyncIterable<CanonicalChunk> {
-    throw new ProviderError('unsupported', 'Streaming not supported by OpenRouter adapter', {
-      provider: this.id,
+    yield* streamOpenAiChat({
+      url: `${this.baseUrl}/chat/completions`,
+      headers: this.headers(cred),
+      body: { ...this.buildRequestBody(req), stream: true },
+      fetchImpl: this.fetchImpl,
+      providerId: this.id,
+      signal,
     });
-    // Unreachable yield to satisfy require-yield
-    yield undefined as never;
   }
 
   async listModels(cred: Credential): Promise<ModelInfo[]> {
@@ -293,7 +290,7 @@ export class OpenRouterAdapter implements ProviderAdapter {
       id: model.id,
       provider: this.id,
       context_window: model.context_length ?? null,
-      is_free: isFreePricing(model.pricing),
+      is_free: isNonChatModelId(model.id) ? null : isFreePricing(model.pricing),
     }));
   }
 }

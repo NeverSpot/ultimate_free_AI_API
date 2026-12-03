@@ -88,14 +88,58 @@ until an explicit `POST /v1/auth/regenerate-key`. Wrong credentials → `401`.
 
 ### `POST /v1/auth/regenerate-key`
 
-Username + password verify directly (the `/v1/auth/*` routes are exempt from the session
-hook). Invalidates the old key immediately and returns `{ gateway_api_key: "gk_…" }`; that
+Username + password verify directly (this route authenticates itself; the public `/v1/auth/*`
+paths are listed in the auth hook's allow-list, and `/password/change` is deliberately not among
+them). Invalidates the old key immediately and returns `{ gateway_api_key: "gk_..." }`; that
 key is stored encrypted for later logins. The old key then returns `401`.
 
 ### `POST /v1/auth/logout`
 
 `200 { "ok": true }` and clears the cookie (`Max-Age=0`). Stateless JWT: logout does not
-revoke an already-stolen token; tokens expire after 7 days.
+revoke an already-stolen token; tokens expire after 7 days. A password reset or change **does**
+revoke outstanding tokens, by bumping `users.token_version`.
+
+### `POST /v1/auth/password/forgot`
+
+`{ "email": "alice@example.com" }` → `202 { otp_required: true, email, expires_in_seconds }`.
+
+The body is identical whether or not the address has an account, so this endpoint cannot be used
+to enumerate users; the only field that varies is the address the caller sent. A code is mailed
+only for a real account, and a second request inside `OTP_RESEND_COOLDOWN_SECONDS` gets the same
+`202` and silently sends nothing — answering `429` there would itself reveal that the account
+exists. A malformed address is `400`. `503` when the mailer is not configured, and `502` if the
+send fails (the code row is released, so a retry is not throttled). The per-IP limiter is the only
+source of `429` + `Retry-After`, and it applies to every caller equally.
+
+With `MAIL_TRANSPORT=console` (the beta default) the message — and therefore the code — reaches
+only the server log. `dev_code` is echoed only when `OTP_DEV_RETURN_CODE` is on.
+
+### `POST /v1/auth/password/reset`
+
+`{ "email": "alice@example.com", "code": "123456", "newPassword": "minimum-8-chars" }` →
+`200 { "ok": true }`.
+
+Verifies the code against its HMAC, its expiry (10 minutes) and the attempt budget
+(`OTP_MAX_ATTEMPTS`, default 5). Every unusable code — unknown address, wrong digits, expired,
+already used, budget spent — answers with the same `400 { param: "code" }`, so failures are not
+distinguishable from one another. The same password rule as registration applies to `newPassword`
+(`400` with `param: "newPassword"`). Success deletes the code (single use), rewrites
+`password_hash` and bumps `users.token_version`, invalidating every session token issued before
+the reset. No session cookie is set: the user signs in again.
+
+### `POST /v1/auth/password/change`
+
+Requires the session cookie — unlike the other `/v1/auth/*` routes, this one is *not* exempt from
+the auth hook, which resolves the session for it exactly as it does for `/v1/user/*`.
+
+`{ "currentPassword": "...", "newPassword": "minimum-8-chars" }` → `200 { "ok": true }` plus a
+re-issued `Set-Cookie`.
+
+No session → `401`. A wrong current password is `400 { param: "currentPassword" }` rather than
+`401`, so the UI can tell "wrong password" from "session expired". Reusing the current password is
+`400`, as is a new password under the minimum length. Success rewrites the hash, bumps
+`token_version` and re-issues the cookie at the new version: this browser stays signed in, every
+other device is signed out.
 
 ### `GET /v1/user/me`
 

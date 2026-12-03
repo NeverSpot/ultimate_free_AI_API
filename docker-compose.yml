@@ -34,6 +34,19 @@ services:
       retries: 15
     restart: unless-stopped
 
+  # Local mail catcher. Start with: docker compose --profile mail up -d mailpit
+  # SMTP on 1025, browser UI on http://localhost:8025. Never enabled by default.
+  # Bound to loopback on purpose: the catcher stores reset codes in the clear and
+  # its API has no authentication, so it must not be reachable from the network.
+  # All internal services here are loopback-bound; nginx is the only service on
+  # a public interface.
+  mailpit:
+    image: axllent/mailpit:v1.21
+    profiles: ['mail']
+    ports:
+      - '127.0.0.1:1025:1025'
+      - '127.0.0.1:8025:8025'
+
   # One-shot schema migration. `src/index.ts` never migrates on boot, so without
   # this the gateway starts against an empty database and every auth/key route 500s.
   # Idempotent: already-recorded versions are skipped.
@@ -47,7 +60,7 @@ services:
         condition: service_healthy
     environment:
       # Container-to-container inside the compose network: INTERNAL 5432, NOT host 55432.
-      - DATABASE_URL=postgresql://gateway:${POSTGRES_PASSWORD:-gateway}@postgres:5432/gateway
+      - DATABASE_URL=${DATABASE_URL:-postgresql://gateway:${POSTGRES_PASSWORD:-gateway}@postgres:5432/gateway}
 
   gateway:
     build: .
@@ -61,8 +74,8 @@ services:
         condition: service_completed_successfully
     environment:
       # Container-to-container inside the compose network: INTERNAL 5432, NOT host 55432.
-      - DATABASE_URL=postgresql://gateway:${POSTGRES_PASSWORD:-gateway}@postgres:5432/gateway
-      - REDIS_URL=redis://redis:6379
+      - DATABASE_URL=${DATABASE_URL:-postgresql://gateway:${POSTGRES_PASSWORD:-gateway}@postgres:5432/gateway}
+      - REDIS_URL=${REDIS_URL:-redis://redis:6379}
       - PORT=${PORT:-8080}
       - LOG_LEVEL=${LOG_LEVEL:-info}
       # Development defaults so `docker compose --profile app up` and `npm run db:up`

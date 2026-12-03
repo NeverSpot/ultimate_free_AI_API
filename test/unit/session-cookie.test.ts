@@ -23,3 +23,27 @@ test('clear: Max-Age=0 + same attrs', () => {
   assert.match(c, /HttpOnly/);
   assert.match(c, /Secure/);
 });
+
+test('no domain keeps the host-only SameSite=Strict cookie', () => {
+  const c = sessionCookie.serialize('tok', 'production');
+  assert.match(c, /SameSite=Strict/);
+  assert.doesNotMatch(c, /Domain=/);
+});
+
+test('a cookie domain relaxes SameSite to Lax and scopes the cookie', () => {
+  const c = sessionCookie.serialize('tok', 'production', 'example.com');
+  assert.match(c, /^jwt=tok;/);
+  assert.match(c, /SameSite=Lax/);
+  assert.doesNotMatch(c, /SameSite=Strict/);
+  assert.match(c, /Domain=example\.com/);
+  assert.match(c, /HttpOnly/);
+  assert.match(c, /Secure/);
+});
+
+test('clear with a cookie domain matches serialize attributes', () => {
+  const c = sessionCookie.clear('production', 'example.com');
+  assert.match(c, /^jwt=;/);
+  assert.match(c, /Max-Age=0/);
+  assert.match(c, /Domain=example\.com/);
+  assert.match(c, /SameSite=Lax/);
+});
