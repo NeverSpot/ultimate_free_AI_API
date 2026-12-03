@@ -293,7 +293,7 @@ test('composite auth: JWT cookie alone reaches the read-only catalog', async (t)
 
   const body = res.json() as { providers?: { id: string }[] };
   assert.ok(Array.isArray(body.providers), 'the catalog must answer with a providers array');
-  assert.equal(body.providers?.length, 19, 'the keys screen must receive the whole catalog');
+  assert.equal(body.providers?.length, 21, 'the keys screen must receive the whole catalog');
 });
 
 test('composite auth: the catalog exception never covers a non-GET request', async (t) => {

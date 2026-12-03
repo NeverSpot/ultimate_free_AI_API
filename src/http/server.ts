@@ -271,6 +271,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
       userStore: deps.userStore,
       jwtSecret: deps.config.jwtSecret,
       nodeEnv: deps.config.nodeEnv,
+      ...(deps.config.cookieDomain !== undefined ? { cookieDomain: deps.config.cookieDomain } : {}),
       ...(deps.emailVerificationStore !== undefined
         ? { verificationStore: deps.emailVerificationStore }
         : {}),
@@ -312,6 +313,9 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
         frontendUrl: deps.config.frontendUrl ?? DEFAULT_CORS_ORIGIN,
         jwtSecret: deps.config.jwtSecret,
         nodeEnv: deps.config.nodeEnv,
+        ...(deps.config.cookieDomain !== undefined
+          ? { cookieDomain: deps.config.cookieDomain }
+          : {}),
       });
     }
   } else if (deps.config.nodeEnv === 'production') {

@@ -76,3 +76,29 @@ test('smtp with both credentials, and an unauthenticated relay, both load', () =
   assert.equal(anonymous.smtpHost, '127.0.0.1');
   assert.equal(anonymous.smtpUser, undefined);
 });
+
+test('COOKIE_DOMAIN is undefined when unset', () => {
+  assert.equal(loadConfig({ ...base, NODE_ENV: 'development' }).cookieDomain, undefined);
+});
+
+test('COOKIE_DOMAIN accepts a bare domain, with or without a leading dot', () => {
+  assert.equal(
+    loadConfig({ ...base, NODE_ENV: 'development', COOKIE_DOMAIN: 'example.com' }).cookieDomain,
+    'example.com',
+  );
+  assert.equal(
+    loadConfig({ ...base, NODE_ENV: 'development', COOKIE_DOMAIN: '.example.com' }).cookieDomain,
+    '.example.com',
+  );
+});
+
+test('COOKIE_DOMAIN rejects a URL or a domain with a path', () => {
+  assert.throws(
+    () => loadConfig({ ...base, NODE_ENV: 'development', COOKIE_DOMAIN: 'https://example.com' }),
+    /COOKIE_DOMAIN must be a bare domain/,
+  );
+  assert.throws(
+    () => loadConfig({ ...base, NODE_ENV: 'development', COOKIE_DOMAIN: 'example.com/app' }),
+    /COOKIE_DOMAIN must be a bare domain/,
+  );
+});

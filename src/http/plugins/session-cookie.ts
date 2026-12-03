@@ -1,9 +1,21 @@
 const NAME = 'jwt';
 const MAX_AGE = 60 * 60 * 24 * 7; // 7 days
 
-function attributes(nodeEnv: string): string {
+/**
+ * Attributes shared by the session cookie. `Secure` is added only in production.
+ *
+ * A split deployment (frontend on one host, API on another subdomain of the same
+ * registrable domain) needs a cross-subdomain cookie, so when `cookieDomain` is
+ * set the cookie carries `Domain=` and relaxes to `SameSite=Lax`. `Lax` keeps
+ * `HttpOnly` + `Secure` and still blocks cross-site POSTs; it only permits the
+ * sibling subdomain to receive the cookie on top-level navigation. Without a
+ * domain the cookie stays host-only and `SameSite=Strict`, as before.
+ */
+function attributes(nodeEnv: string, cookieDomain?: string, maxAge = MAX_AGE): string {
   const secure = nodeEnv === 'production' ? '; Secure' : '';
-  return `Path=/; HttpOnly; SameSite=Strict; Max-Age=${MAX_AGE}${secure}`;
+  const domain = cookieDomain === undefined ? '' : `; Domain=${cookieDomain}`;
+  const sameSite = cookieDomain === undefined ? 'Strict' : 'Lax';
+  return `Path=/; HttpOnly; SameSite=${sameSite}; Max-Age=${maxAge}${secure}${domain}`;
 }
 
 /**
@@ -13,9 +25,8 @@ function attributes(nodeEnv: string): string {
  */
 export const sessionCookie = {
   name: NAME,
-  serialize: (token: string, nodeEnv: string): string => `${NAME}=${token}; ${attributes(nodeEnv)}`,
-  clear: (nodeEnv: string): string =>
-    `${NAME}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${
-      nodeEnv === 'production' ? '; Secure' : ''
-    }`,
+  serialize: (token: string, nodeEnv: string, cookieDomain?: string): string =>
+    `${NAME}=${token}; ${attributes(nodeEnv, cookieDomain)}`,
+  clear: (nodeEnv: string, cookieDomain?: string): string =>
+    `${NAME}=; ${attributes(nodeEnv, cookieDomain, 0)}`,
 };

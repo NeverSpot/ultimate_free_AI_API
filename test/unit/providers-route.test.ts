@@ -30,7 +30,7 @@ test('GET /v1/providers serves the whole catalog, not only the configured provid
     12,
     'the keys screen groups rows by tier, so the split must be stable',
   );
-  assert.equal(body.providers.filter((provider) => provider.tier === 'credit').length, 7);
+  assert.equal(body.providers.filter((provider) => provider.tier === 'credit').length, 9);
 
   for (const provider of body.providers) {
     assert.equal(typeof provider.key_env_var, 'string');

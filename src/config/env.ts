@@ -9,6 +9,12 @@ export interface Config {
   nodeEnv: string;
   sseHeadersEnabled?: boolean;
   corsOrigin?: string;
+  /**
+   * Parent domain for the session cookie, e.g. "example.com" when the frontend
+   * and API live on different subdomains. Unset keeps the host-only
+   * SameSite=Strict cookie.
+   */
+  cookieDomain?: string;
   /** HS256 secret for the httpOnly session cookie. Optional outside production. */
   jwtSecret?: string;
   googleClientId?: string;
@@ -108,6 +114,7 @@ export function loadConfig(raw: NodeJS.ProcessEnv): Config {
       : true;
 
   const corsOrigin = raw.CORS_ORIGIN?.trim() || DEFAULT_CORS_ORIGIN;
+  const cookieDomain = readOptionalDomain(raw.COOKIE_DOMAIN, 'COOKIE_DOMAIN', problems);
 
   const jwtSecret = raw.JWT_SECRET?.trim() || undefined;
   if (jwtSecret === undefined && nodeEnv === 'production') {
@@ -212,6 +219,7 @@ export function loadConfig(raw: NodeJS.ProcessEnv): Config {
     nodeEnv,
     sseHeadersEnabled,
     corsOrigin,
+    cookieDomain,
     jwtSecret,
     googleClientId,
     googleClientSecret,
@@ -234,6 +242,27 @@ export function loadConfig(raw: NodeJS.ProcessEnv): Config {
     otpPepper,
     appName: APP_NAME,
   };
+}
+
+function readOptionalDomain(
+  value: string | undefined,
+  key: string,
+  problems: string[],
+): string | undefined {
+  const trimmed = value?.trim() ?? '';
+  if (trimmed === '') {
+    return undefined;
+  }
+  // Bare host only: no scheme, no path, no port. A leading dot is tolerated.
+  if (
+    !/^\.?[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$/.test(
+      trimmed,
+    )
+  ) {
+    problems.push(`${key} must be a bare domain like example.com (got "${trimmed}")`);
+    return undefined;
+  }
+  return trimmed;
 }
 
 function readPositiveInt(

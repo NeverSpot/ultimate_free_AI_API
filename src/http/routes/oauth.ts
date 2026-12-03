@@ -30,6 +30,8 @@ export interface OAuthRouteDeps {
   frontendUrl: string;
   jwtSecret?: string;
   nodeEnv: string;
+  /** Parent domain for the session cookie when the frontend is a sibling subdomain. */
+  cookieDomain?: string;
   fetchImpl?: typeof fetch;
   now?: () => number;
 }
@@ -279,7 +281,7 @@ export function registerOAuthRoutes(app: FastifyInstance, deps: OAuthRouteDeps):
       }
 
       const token = signJwt({ userId: user.id, username: user.username }, deps.jwtSecret);
-      reply.header('Set-Cookie', sessionCookie.serialize(token, deps.nodeEnv));
+      reply.header('Set-Cookie', sessionCookie.serialize(token, deps.nodeEnv, deps.cookieDomain));
       return reply.redirect(`${deps.frontendUrl.replace(/\/+$/, '')}/keys`);
     } catch (error) {
       if (error instanceof OAuthError) {

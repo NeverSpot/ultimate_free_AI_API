@@ -54,6 +54,8 @@ export interface AuthRouteDeps {
   userStore: UserModel;
   jwtSecret?: string;
   nodeEnv: string;
+  /** Parent domain for the session cookie when the frontend is a sibling subdomain. */
+  cookieDomain?: string;
   /**
    * Email signup is only possible when both are wired. Absent (tests, minimal
    * builds) the register route reports 503 instead of silently creating an
@@ -336,7 +338,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
       },
       deps.jwtSecret,
     );
-    reply.header('Set-Cookie', sessionCookie.serialize(token, deps.nodeEnv));
+    reply.header('Set-Cookie', sessionCookie.serialize(token, deps.nodeEnv, deps.cookieDomain));
     return reply.status(201).send({
       user: {
         id: created.user.id,
@@ -370,7 +372,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
       { userId: user.id, username: user.username, tv: user.token_version ?? 0 },
       deps.jwtSecret,
     );
-    reply.header('Set-Cookie', sessionCookie.serialize(token, deps.nodeEnv));
+    reply.header('Set-Cookie', sessionCookie.serialize(token, deps.nodeEnv, deps.cookieDomain));
     return reply.send({
       userId: user.id,
       username: user.username,
@@ -392,7 +394,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
   });
 
   app.post('/v1/auth/logout', async (_request, reply) => {
-    reply.header('Set-Cookie', sessionCookie.clear(deps.nodeEnv));
+    reply.header('Set-Cookie', sessionCookie.clear(deps.nodeEnv, deps.cookieDomain));
     return reply.send({ ok: true });
   });
 
@@ -582,7 +584,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): v
       { userId: verified.id, username: session.username, tv: fresh?.token_version ?? 0 },
       deps.jwtSecret,
     );
-    reply.header('Set-Cookie', sessionCookie.serialize(token, deps.nodeEnv));
+    reply.header('Set-Cookie', sessionCookie.serialize(token, deps.nodeEnv, deps.cookieDomain));
     return reply.send({ ok: true });
   });
 }
