@@ -365,14 +365,7 @@ test('execute: ledger reserve fail skips to next candidate with zero network cal
 });
 
 test('execute: terminal errors abort immediately without failover or breaker failure', async () => {
-  const terminalKinds: ErrorKind[] = [
-    'auth',
-    'model_gone',
-    'client',
-    'blocked',
-    'too_long',
-    'unsupported',
-  ];
+  const terminalKinds: ErrorKind[] = ['auth', 'client', 'blocked', 'too_long', 'unsupported'];
 
   for (const kind of terminalKinds) {
     const c1 = makeCred('cred-1', 'p1');
@@ -410,6 +403,48 @@ test('execute: terminal errors abort immediately without failover or breaker fai
     assert.equal(fakeLedger.releases.length, 1);
     assert.equal(fakeBreaker.failures.length, 0);
   }
+});
+
+test('execute: a retired model (model_gone) fails over without parking the key or tripping the breaker', async () => {
+  const c1 = makeCred('cred-1', 'p1');
+  const c2 = makeCred('cred-2', 'p2');
+  const a1 = new MockProviderAdapter({
+    id: 'p1',
+    model: 'm1',
+    failures: [{ kind: 'model_gone', status: 410 }],
+  });
+  const a2 = new MockProviderAdapter({ id: 'p2', model: 'm1', content: 'ok-2' });
+
+  // One requested model, two providers: the second may still serve it.
+  const candidates: Candidate[] = [
+    { modelId: 'm1', credential: c1, providerId: 'p1', adapterId: 'p1' },
+    { modelId: 'm1', credential: c2, providerId: 'p2', adapterId: 'p2' },
+  ];
+  const adapterMap = new Map<string, AdapterMapEntry>([
+    ['p1', { adapter: a1, providerId: 'p1' }],
+    ['p2', { adapter: a2, providerId: 'p2' }],
+  ]);
+  const policies = new Map<string, LimitPolicy>([['m1', { rpm: 10, observable: 'inferred' }]]);
+  const fakeLedger = makeFakeLedger();
+  const fakeBreaker = makeFakeBreaker();
+  const clock = () => 1_000;
+  const fakeParking = makeFakeParking(clock);
+
+  const res = await execute(
+    makeRequest('m1'),
+    candidates,
+    fakeLedger.ledger,
+    policies,
+    adapterMap,
+    fakeBreaker.breaker,
+    { parking: fakeParking.parking, clock },
+  );
+
+  assert.equal(res.choices[0]?.message.content, 'ok-2');
+  assert.equal(a1.getCallCount(), 1);
+  assert.equal(a2.getCallCount(), 1);
+  assert.equal(fakeParking.parks.length, 0, 'a gone model must not park the healthy key');
+  assert.equal(fakeBreaker.failures.length, 0, 'a gone model is not a provider outage');
 });
 
 test('execute: all fail throws last ProviderError, and empty selection throws exhausted', async () => {

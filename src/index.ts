@@ -102,13 +102,25 @@ async function main(): Promise<void> {
       : {
           ledgerClient: redisClient,
           breakerClient: redisClient,
-          // Redis is the fatal dependency: admitting traffic without a ledger
-          // over-serves the pool, so `/healthz` must answer 503 when it is down.
-          probes: {
+        }),
+    // Both dependencies are fatal: without the ledger the pool is over-served, and
+    // without Postgres nothing can be stored. `/healthz` answers 503 when either is
+    // down, so a managed database that silently stopped resolving cannot look healthy.
+    probes: {
+      postgres: async (): Promise<'ok' | 'down'> => {
+        try {
+          return (await db.query('select 1 as ok')).rowCount === 1 ? 'ok' : 'down';
+        } catch {
+          return 'down';
+        }
+      },
+      ...(redisClient === undefined
+        ? {}
+        : {
             redis: async (): Promise<'ok' | 'down'> =>
               (await redisClient.ping?.()) === 'PONG' ? 'ok' : 'down',
-          },
-        }),
+          }),
+    },
   });
 
   const shutdown = async (signal: string): Promise<void> => {
