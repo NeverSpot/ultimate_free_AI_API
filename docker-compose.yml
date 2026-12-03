@@ -60,7 +60,7 @@ services:
         condition: service_healthy
     environment:
       # Container-to-container inside the compose network: INTERNAL 5432, NOT host 55432.
-      - DATABASE_URL=postgresql://gateway:${POSTGRES_PASSWORD:-gateway}@postgres:5432/gateway
+      - DATABASE_URL=${DATABASE_URL:-postgresql://gateway:${POSTGRES_PASSWORD:-gateway}@postgres:5432/gateway}
 
   gateway:
     build: .
@@ -74,8 +74,8 @@ services:
         condition: service_completed_successfully
     environment:
       # Container-to-container inside the compose network: INTERNAL 5432, NOT host 55432.
-      - DATABASE_URL=postgresql://gateway:${POSTGRES_PASSWORD:-gateway}@postgres:5432/gateway
-      - REDIS_URL=redis://redis:6379
+      - DATABASE_URL=${DATABASE_URL:-postgresql://gateway:${POSTGRES_PASSWORD:-gateway}@postgres:5432/gateway}
+      - REDIS_URL=${REDIS_URL:-redis://redis:6379}
       - PORT=${PORT:-8080}
       - LOG_LEVEL=${LOG_LEVEL:-info}
       # Development defaults so `docker compose --profile app up` and `npm run db:up`

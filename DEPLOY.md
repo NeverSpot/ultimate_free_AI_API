@@ -59,6 +59,23 @@ npm run start          # or upload the static output to your host
 the API host requires a rebuild, not a restart. Leave it unset for the single-domain Vercel setup in
 section 10: the client then calls same-origin `/v1`, which `vercel.json` proxies to the gateway.
 
+**Live setup (verified 24 Nov 2026).** The web app is a frontend-only Vercel project,
+`ultimate-free-ai-web`, at <https://ultimate-free-ai-web.vercel.app>. Leave `NEXT_PUBLIC_API_URL`
+unset there: the client calls same-origin `/v1`, and `frontend/vercel.json` rewrites `/v1` and
+`/healthz` to the gateway on Netlify (`https://ultimate-free-ai-api.netlify.app`). Keeping one origin
+is what lets the `HttpOnly` + `SameSite=Strict` session cookie work; a cross-site API host would never
+receive it. The trade-off is documented in `frontend/vercel.json`: Vercel caps proxied requests at
+120 s and buffers streams, so SSE clients must call the gateway host directly.
+
+```bash
+cd frontend
+vercel deploy --prod --project ultimate-free-ai-web --yes
+```
+
+Create the project once with `--framework nextjs` (or fix an existing one with
+`vercel project update <name> --framework nextjs`) and pin `--node-version 24.x`; the default 26.x is
+outside this repo's `>=24.12.0 <25` pin.
+
 ## 5. OAuth provider consoles
 
 Register these exact redirect URIs (`OAUTH_CALLBACK_BASE` = public API origin):
@@ -108,10 +125,30 @@ completion with a `gk_` gateway key.
 - No automatic Postgres backup job.
 - Load evidence is smoke-level (~208 requests against a mock upstream), not production traffic.
 - Rate-limit and spend-cap behaviour under real multi-tenant traffic is unproven.
+- **`stream: true` is mock-only in the *deployed* build, not at HEAD.** The Netlify site predates the
+  streaming commits, so a provider-key account there gets
+  `501 Streaming not supported by <provider> adapter` — verified against production on 24 Nov 2026.
+  At HEAD (`66d0897`) four of the five adapters stream through the shared SSE reader —
+  `openrouter.ts:259`, `nvidia-nim.ts:203`, `openai-compatible.ts:357`, `tokenharbor.ts:192`, all with
+  `supportsStreaming = true` — and only `replicate.ts:217` still throws `unsupported`. Verified locally
+  2 Dec 2026 against the container Postgres: `200 text/event-stream`, real upstream deltas
+  (`model=codestral-2508`). Treat this as deployment lag; retest production after the next deploy.
+  The SSE plumbing itself is correct and verified end to end: `Content-Type: text/event-stream`,
+  `Cache-Control: no-cache,no-transform`, well-formed `chat.completion.chunk` frames and a terminal
+  `data: [DONE]`, both directly and through the Vercel `/v1` proxy. Pacing is unproven because the
+  mock emits with `chunkDelayMs: 0`; a paced upstream is needed before claiming incremental delivery
+  through the proxy.
 
-## 10. Vercel (multi-service project)
+## 10. Vercel (multi-service project) — NOT the live setup
 
-`vercel.json` at the repo root deploys both pieces as one project on one domain:
+> **Superseded 24 Nov 2026.** This does not work today and section 4 is what runs. Two traps, both hit:
+> the `gateway` container image push fails with `NAME_INVALID`, and because the CLI walks up to the
+> repo root, deploying from any subdirectory picks this file up and creates the project with framework
+> `services`, then fails with `Project framework is set to "services", but no services are declared`.
+> Recover with `vercel project update <name> --framework nextjs`.
+
+Kept for a future single-domain deploy, where the gateway would run as a container.
+`vercel.json` at the repo root would deploy both pieces as one project on one domain:
 
 | Service | Root | Built from | Serves |
 | --- | --- | --- | --- |

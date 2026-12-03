@@ -1,0 +1,20 @@
+# Netlify project: UFA web (Next.js)
+#
+# Set the project's base directory to `frontend` in the Netlify UI, or deploy
+# with `--base frontend`. The Next.js runtime is detected automatically.
+#
+# Required environment variables (scope: Builds):
+#   NEXT_PUBLIC_API_URL=https://api.<your-domain>/v1
+#   NEXT_PUBLIC_APP_URL=https://app.<your-domain>
+
+[build]
+  # Netlify builds with NODE_ENV=production, which makes a plain `npm ci` skip
+  # devDependencies - and next.config.ts loads @tailwindcss/turbopack from dev.
+  # `npm install` rather than `npm ci`: on Windows a previous build can still
+  # hold a handle on a native binary (lightningcss), and `npm ci` wipes
+  # node_modules first, which fails with EPERM unlink. Install is idempotent
+  # and never removes the tree.
+  command = "npm install --include=dev --no-audit --no-fund && npm run build"
+
+[build.environment]
+  NODE_VERSION = "24"

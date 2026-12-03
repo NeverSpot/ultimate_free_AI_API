@@ -1,0 +1,27 @@
+# Netlify project: UFA API (gateway)
+#
+# The gateway is a plain Fastify app that already listens on process.env.PORT
+# (same entry the Docker image runs), so Netlify Server runs it with no adapter.
+# The site is API-only: no static assets are published.
+#
+# Required environment variables (scope: Functions) in the Netlify UI:
+#   NODE_ENV=production, ADMIN_TOKEN, MASTER_ENCRYPTION_KEY, DATABASE_URL,
+#   REDIS_URL, JWT_SECRET, MAIL_TRANSPORT, SMTP_HOST, SMTP_PORT, SMTP_USER,
+#   SMTP_PASS, MAIL_FROM, FRONTEND_URL, CORS_ORIGIN, COOKIE_DOMAIN
+#
+# Region: fra (EU Frankfurt) is the closest Netlify Server region to India
+# (the only alternatives are cmh = US-East Ohio and fra).
+
+[build]
+  command = "npm ci --include=dev && npm run build"
+  publish = "public"
+
+[build.environment]
+  NODE_VERSION = "24"
+
+[server]
+  region = "fra"
+  includedFiles = ["dist/**", "migrations/**"]
+
+[server.scale]
+  max = 1

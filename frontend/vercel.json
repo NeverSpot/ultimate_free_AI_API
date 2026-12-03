@@ -1,0 +1,17 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "rewrites": [
+    {
+      "source": "/v1",
+      "destination": "https://ultimate-free-ai-api.netlify.app/v1"
+    },
+    {
+      "source": "/v1/:path*",
+      "destination": "https://ultimate-free-ai-api.netlify.app/v1/:path*"
+    },
+    {
+      "source": "/healthz",
+      "destination": "https://ultimate-free-ai-api.netlify.app/healthz"
+    }
+  ]
+}
