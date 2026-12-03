@@ -4,6 +4,7 @@ import type { Credential, ModelInfo, ProviderAdapter, ProviderId } from './types
 import { ProviderError } from '../core/errors';
 import { ERROR_PROFILES, classifyStatus, parseErrorBody } from '../resilience/classify';
 import { mapChatFinishReason, streamOpenAiChat } from './openai-sse';
+import { isNonChatModelId } from './openai-compatible';
 
 /** The one OpenRouter endpoint. OpenAI-compatible. */
 const DEFAULT_BASE_URL = 'https://openrouter.ai/api/v1';
@@ -289,7 +290,7 @@ export class OpenRouterAdapter implements ProviderAdapter {
       id: model.id,
       provider: this.id,
       context_window: model.context_length ?? null,
-      is_free: isFreePricing(model.pricing),
+      is_free: isNonChatModelId(model.id) ? null : isFreePricing(model.pricing),
     }));
   }
 }

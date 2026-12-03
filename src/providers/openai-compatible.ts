@@ -85,6 +85,46 @@ function isZeroPriced(pricing: Record<string, unknown> | undefined): boolean | n
 }
 
 /**
+ * Model families that are never chat completions, whatever the vendor's price says.
+ *
+ * A zero price is a billing fact, not a capability fact. NVIDIA lists
+ * `fastino/gliner2-pii` (a PII extractor) with no price signal, and OpenRouter
+ * prices `google/lyria-*` (music generation) at zero; both were entering the free
+ * pool and were then selected for chat completions, which the vendor rejects with
+ * a 422/400 that the caller sees as a broken gateway. None of these families can
+ * answer a chat request, so they are reported as "no evidence" (`null`) and never
+ * become free candidates.
+ */
+const NON_CHAT_ID_PREFIXES = ['google/lyria'];
+const NON_CHAT_ID_SUBSTRINGS = [
+  'embed',
+  'clip',
+  'detector',
+  'guard',
+  'calibration',
+  'translate',
+  'rerank',
+  'safety',
+  'gliner',
+  'extract',
+  'ocr',
+  'whisper',
+  'tts',
+  'orpheus',
+  'voxtral',
+  'moderation',
+];
+
+/** True when the id names a model that cannot serve a chat completion. */
+export function isNonChatModelId(id: string): boolean {
+  const lower = id.toLowerCase();
+  return (
+    NON_CHAT_ID_PREFIXES.some((prefix) => lower.startsWith(prefix)) ||
+    NON_CHAT_ID_SUBSTRINGS.some((substring) => lower.includes(substring))
+  );
+}
+
+/**
  * Apply a provider's free rule to one catalog row.
  *
  * `null` means "no evidence", never "paid": reporting `false` would let the router
@@ -94,6 +134,9 @@ export function isFreeByRule(
   rule: FreeModelRule,
   model: { id: string; pricing?: Record<string, unknown> },
 ): boolean | null {
+  if (isNonChatModelId(model.id)) {
+    return null;
+  }
   switch (rule.kind) {
     case 'all':
       return true;

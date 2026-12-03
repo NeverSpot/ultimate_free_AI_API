@@ -7,6 +7,7 @@ import {
 } from '../../src/providers/catalog';
 import { defaultAdapters } from '../../src/providers/defaults';
 import { loadCredentialPool } from '../../src/credentials/pool';
+import { isFreeByRule } from '../../src/providers/openai-compatible';
 
 test('catalog: provider ids and env vars are unique', () => {
   const ids = PROVIDER_SPECS.map((spec) => spec.id);
@@ -76,4 +77,103 @@ test('catalog: a placeholder base URL without its env var is reported, not silen
     () => adapter.listModels({ id: 'c1', provider: 'cloudflare', secret: 'secret' }),
     /CLOUDFLARE_ACCOUNT_ID/,
   );
+});
+
+/** Rows that publish a model list but no free flag to read: same invariants, one table. */
+const NO_FREE_SIGNAL_ROWS = [
+  { id: 'deeprelay', baseUrl: 'https://api.deeprelay.ai/v1', keyEnvVar: 'DEEPRELAY_KEYS' },
+  { id: 'hiapi', baseUrl: 'https://api.hiapi.ai/v1', keyEnvVar: 'HIAPI_KEYS' },
+] as const;
+
+for (const row of NO_FREE_SIGNAL_ROWS) {
+  test(`catalog: ${row.id} is a paid, opt-in row with no free signal`, () => {
+    const spec = PROVIDER_SPECS.find((candidate) => candidate.id === row.id);
+    assert.ok(spec);
+    assert.equal(spec.tier, 'credit');
+    assert.equal(spec.wire, 'openai');
+    assert.equal(spec.baseUrl, row.baseUrl);
+    assert.equal(spec.keyEnvVar, row.keyEnvVar);
+    assert.equal(spec.freeRule.kind, 'unknown', `${row.id} publishes no free tier to read`);
+  });
+
+  test(`catalog: the ${row.id} adapter lists OpenAI-dialect models with no free claim`, async () => {
+    const realFetch = globalThis.fetch;
+    let seenUrl = '';
+    // Stub before the adapter is built: `OpenAiCompatibleAdapter` captures `fetch` at
+    // construction, so a stub installed afterwards would leave the real network in place.
+    globalThis.fetch = (async (url: string | URL | Request) => {
+      seenUrl = String(url);
+      return new Response(
+        JSON.stringify({ data: [{ id: 'some-model', context_length: 131072 }] }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    }) as typeof fetch;
+
+    try {
+      const adapter = defaultAdapters({ [CREDIT_PROVIDERS_ENV]: '1' } as NodeJS.ProcessEnv).find(
+        (candidate) => candidate.id === row.id,
+      );
+      assert.ok(adapter, `an opted-in host must build a ${row.id} adapter`);
+
+      const models = await adapter.listModels({ id: 'c1', provider: row.id, secret: 'k' });
+      assert.equal(seenUrl, `${row.baseUrl}/models`);
+      assert.equal(models.length, 1);
+      assert.equal(models[0]?.is_free, null, 'no free signal is null, never true');
+      assert.equal(models[0]?.context_window, 131072);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+}
+
+/**
+ * Ids harvested from the live catalogs of providers this gateway pools. Every one of
+ * them is a real, non-chat model that a price-based or `all` free rule would otherwise
+ * admit — `fastino/gliner2-pii` on NVIDIA answers 422 to a chat request, and the
+ * `google/lyria-*` pair are music generators that OpenRouter prices at zero.
+ */
+const NON_CHAT_IDS_IN_LIVE_CATALOGS = [
+  'fastino/gliner2-pii',
+  'nvidia/embed-qa-4',
+  'nvidia/llama-3.2-nv-embedqa-1b-v1',
+  'nvidia/ai-synthetic-video-detector',
+  'nvidia/nemotron-3.5-content-safety',
+  'Qwen/Qwen3-Embedding-0.6B',
+  'meta-llama/Llama-Guard-4-12B',
+  'mistral/mistral-ocr-4',
+  'scaledown/extract',
+  'sentence-transformers/clip-ViT-B-32-multilingual-v1',
+  'google/lyria-3-pro-preview',
+  'google/lyria-3-clip-preview',
+  // Speech and audio families, found leaking through a provider's `all` rule.
+  'canopylabs/orpheus-arabic-saudi',
+  'canopylabs/orpheus-v1-english',
+  'whisper-large-v3-turbo',
+  'whisper-large-v3',
+  'voxtral-mini-tts-3',
+  'voxtral-small-2507',
+  'mistral-moderation-2603',
+];
+
+const CHAT_IDS_IN_LIVE_CATALOGS = [
+  'deepseek-ai/deepseek-v4.1-flash',
+  'recursive/flint-v1.1:free',
+  'nvidia/nemotron-3.5-lightning',
+];
+
+test('catalog: even the loosest free rule never admits a non-chat model', () => {
+  // `all` is the loosest rule in the catalog: it marks every row of a provider free.
+  // If it can leak a non-chat id, so can pricing-zero, which is how the pool picked
+  // `fastino/gliner2-pii` and broke chat completions with an upstream 422.
+  for (const id of NON_CHAT_IDS_IN_LIVE_CATALOGS) {
+    assert.equal(
+      isFreeByRule({ kind: 'all' }, { id }),
+      null,
+      `${id} cannot serve a chat completion and must never be a free candidate`,
+    );
+  }
+
+  for (const id of CHAT_IDS_IN_LIVE_CATALOGS) {
+    assert.equal(isFreeByRule({ kind: 'all' }, { id }), true, `${id} is a chat model`);
+  }
 });

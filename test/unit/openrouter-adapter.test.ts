@@ -512,6 +512,25 @@ describe('openrouter adapter', () => {
     assert.equal(models[0]!.is_free, true);
   });
 
+  test('openrouter adapter: a zero-priced non-chat model is never marked free', async () => {
+    // Both rows are priced at zero, so the price rule alone marks them free; neither
+    // can answer a chat completion, so the free pool must not select them.
+    const modelsData = makeModelListResponse([
+      { id: 'google/lyria-3-pro-preview' },
+      { id: 'scaledown/extract' },
+    ]);
+    fetchMock = async () => new Response(JSON.stringify(modelsData), { status: 200 });
+    adapter = new OpenRouterAdapter({ baseUrl: BASE_URL, fetchImpl: fetchMock });
+
+    const models = await adapter.listModels(makeCredential());
+
+    assert.equal(models.length, 2);
+    assert.equal(models[0]!.id, 'google/lyria-3-pro-preview');
+    assert.equal(models[0]!.is_free, null);
+    assert.notEqual(models[0]!.is_free, false);
+    assert.equal(models[1]!.is_free, null);
+  });
+
   test('openrouter adapter: listModels marks a "-1" priced model unknown, never false', async () => {
     const modelsData = makeModelListResponse([
       { id: 'openrouter/auto', pricing: { prompt: '-1', completion: '-1' } },

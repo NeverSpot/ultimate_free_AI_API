@@ -4,6 +4,7 @@ import type { Credential, ModelInfo, ProviderAdapter, ProviderId } from './types
 import { ProviderError } from '../core/errors';
 import { ERROR_PROFILES, classifyStatus, parseErrorBody } from '../resilience/classify';
 import { mapChatFinishReason, streamOpenAiChat } from './openai-sse';
+import { isNonChatModelId } from './openai-compatible';
 
 const DEFAULT_BASE_URL = 'https://integrate.api.nvidia.com/v1';
 
@@ -58,17 +59,7 @@ function isNvidiaFreeChatModel(id: string, baseUrl: string): boolean | null {
   if (!baseUrl.includes('integrate.api.nvidia.com')) {
     return null;
   }
-  const nonChatSubstrings = [
-    'embed',
-    'clip',
-    'detector',
-    'guard',
-    'calibration',
-    'translate',
-    'rerank',
-    'safety',
-  ];
-  if (nonChatSubstrings.some((sub) => id.includes(sub))) {
+  if (isNonChatModelId(id)) {
     return null;
   }
   // Exclude models that lack public preview chat endpoints on integrate.api.nvidia.com

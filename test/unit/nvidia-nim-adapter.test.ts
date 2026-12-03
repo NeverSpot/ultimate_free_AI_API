@@ -244,19 +244,24 @@ describe('nvidia adapter', () => {
       { id: 'deepseek-ai/deepseek-v4.1-flash', owned_by: 'deepseek-ai' },
       { id: '01-ai/yi-large', owned_by: '01-ai' },
       { id: 'nvidia/embed-qa-4', owned_by: 'nvidia' },
+      // A PII extractor: free by every price signal, and the id the router picked
+      // when it returned 422 to a real chat completion.
+      { id: 'fastino/gliner2-pii', owned_by: 'fastino' },
     ]);
     fetchMock = async () => new Response(JSON.stringify(modelsData), { status: 200 });
     adapter = new NvidiaNimAdapter({ baseUrl: BASE_URL, fetchImpl: fetchMock });
 
     const models = await adapter.listModels(makeCredential());
 
-    assert.equal(models.length, 3);
+    assert.equal(models.length, 4);
     assert.ok(models[0] !== undefined);
     assert.ok(models[1] !== undefined);
     assert.ok(models[2] !== undefined);
+    assert.ok(models[3] !== undefined);
     const model0 = models[0]!;
     const model1 = models[1]!;
     const model2 = models[2]!;
+    const model3 = models[3]!;
     assert.equal(model0.id, 'deepseek-ai/deepseek-v4.1-flash');
     assert.equal(model0.provider, 'nvidia');
     assert.equal(model0.owned_by, 'deepseek-ai');
@@ -268,6 +273,10 @@ describe('nvidia adapter', () => {
     assert.equal(model2.id, 'nvidia/embed-qa-4');
     assert.equal(model2.is_free, null);
     assert.notEqual(model2.is_free, false);
+    // Non-chat model (PII extractor) stays null
+    assert.equal(model3.id, 'fastino/gliner2-pii');
+    assert.equal(model3.is_free, null);
+    assert.notEqual(model3.is_free, false);
   });
 
   test('nvidia adapter: listModels marks custom baseUrl models as is_free null', async () => {
