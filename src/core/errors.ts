@@ -16,6 +16,7 @@ export type ErrorKind =
   | 'too_long'
   | 'blocked'
   | 'unsupported'
+  | 'no_capable_model'
   | 'exhausted';
 
 export interface ProviderErrorOptions {

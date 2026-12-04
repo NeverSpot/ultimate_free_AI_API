@@ -31,8 +31,6 @@ export type { ChatRouterDeps, RouterRuntime };
 const UNSUPPORTED_FIELDS = [
   'logprobs',
   'top_logprobs',
-  'tools',
-  'tool_choice',
   'functions',
   'function_call',
   'modalities',
@@ -130,7 +128,14 @@ export function registerChatCompletions(
       const isStream = req.body.stream === true;
       const canonical: CanonicalRequest = {
         model: req.body.model,
-        messages: req.body.messages,
+        // Normalise once here: downstream code relies on `content: string | null` and on
+        // tool fields surviving the trip, and the schema allows `content` to be absent.
+        messages: req.body.messages.map((m) => ({
+          role: m.role,
+          content: m.content ?? null,
+          ...(m.tool_calls !== undefined ? { tool_calls: m.tool_calls } : {}),
+          ...(m.tool_call_id !== undefined ? { tool_call_id: m.tool_call_id } : {}),
+        })),
         temperature: req.body.temperature,
         top_p: req.body.top_p,
         max_tokens: req.body.max_tokens,
@@ -138,9 +143,12 @@ export function registerChatCompletions(
         response_format: req.body.response_format,
         stream: isStream,
         user: req.body.user,
+        tools: req.body.tools,
+        tool_choice: req.body.tool_choice,
       };
 
       const userCredentials = await buildUserCredentials(req, deps);
+      const requireTools = Array.isArray(canonical.tools) && canonical.tools.length > 0;
 
       // Strict Free-Tier Policy: User requests (gk_ key auth) ALWAYS route
       // exclusively through the dynamically resolved free model pool.
@@ -149,7 +157,9 @@ export function registerChatCompletions(
       if (deps.candidates !== undefined) {
         candidates = [...deps.candidates];
       } else if (userCredentials !== undefined) {
-        const freeCandidates = await resolveFreeCandidates(registry, userCredentials);
+        const freeCandidates = await resolveFreeCandidates(registry, userCredentials, {
+          requireTools,
+        });
         if (canonical.model && !isFreeRequest(canonical.model)) {
           const requested = canonical.model.trim().toLowerCase();
           const matched = freeCandidates.filter(
@@ -171,6 +181,16 @@ export function registerChatCompletions(
       } else {
         candidates = buildCandidates(deps, registry, canonical, userCredentials);
       }
+      // Fail closed. Serving a tool-bearing request from a model that cannot call tools
+      // produces prose that looks like an answer, which is worse than a named error.
+      if (requireTools && candidates.length === 0) {
+        throw new ApiError(
+          'no_capable_model',
+          'No free model available for this account can call tools',
+          { param: 'tools' },
+        );
+      }
+
       const policies = deps.policies ?? buildPolicies(candidates);
 
       if (isStream) {
@@ -451,7 +471,15 @@ export function registerChatCompletions(
           model,
           choices: response.choices.map((choice) => ({
             index: choice.index,
-            message: { role: 'assistant' as const, content: choice.message.content },
+            message: {
+              role: 'assistant' as const,
+              content: choice.message.content,
+              // The agent loop depends on this: dropping the calls here (as this line
+              // used to) leaves the client with a bare tool_calls finish reason.
+              ...(choice.message.tool_calls !== undefined
+                ? { tool_calls: choice.message.tool_calls }
+                : {}),
+            },
             finish_reason: choice.finish_reason,
           })),
           usage: {

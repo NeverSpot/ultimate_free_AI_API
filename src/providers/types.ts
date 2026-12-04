@@ -16,6 +16,11 @@ export interface ModelInfo {
   owned_by?: string;
   context_window?: number | null;
   is_free?: boolean | null;
+  /**
+   * True only when the vendor says the model supports function/tool calling.
+   * `null`/absent means unknown, and unknown must never be treated as capable.
+   */
+  supports_tools?: boolean | null;
 }
 
 /**

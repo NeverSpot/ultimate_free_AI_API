@@ -3,7 +3,7 @@ import { test, describe, beforeEach } from 'node:test';
 import { OpenRouterAdapter } from '../../src/providers/openrouter';
 import type { Credential } from '../../src/providers/types';
 import { ProviderError } from '../../src/core/errors';
-import type { CanonicalChunk, CanonicalRequest } from '../../src/core/types';
+import type { CanonicalChunk, CanonicalRequest, ToolCall } from '../../src/core/types';
 
 const NOW = 1_731_250_000_000;
 const BASE_URL = 'https://openrouter.ai/api/v1';
@@ -27,7 +27,16 @@ function makeChatResponse(
     created: number;
     choices: Array<{
       index: number;
-      message: { role: string; content: string | null; reasoning?: string | null };
+      message: {
+        role: string;
+        content: string | null;
+        reasoning?: string | null;
+        tool_calls?: Array<{
+          id: string;
+          type: 'function';
+          function: { name: string; arguments: string };
+        }>;
+      };
       finish_reason: string | null;
     }>;
     usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number };
@@ -203,7 +212,7 @@ describe('openrouter adapter', () => {
         {
           index: 0,
           message: { role: 'assistant', content: 'partial' },
-          finish_reason: 'tool_calls',
+          finish_reason: 'hypothetical_reason',
         },
       ],
     });
@@ -621,4 +630,88 @@ describe('openrouter adapter', () => {
       assert.equal(err.provider, 'openrouter');
     }
   });
+});
+
+const OR_TOOLS = [
+  {
+    type: 'function',
+    function: {
+      name: 'get_city',
+      description: 'Return a capital',
+      parameters: { type: 'object', properties: {} },
+    },
+  },
+];
+const OR_TOOL_CALLS: ToolCall[] = [
+  {
+    id: 'call_1',
+    type: 'function',
+    function: { name: 'get_city', arguments: '{"country":"India"}' },
+  },
+];
+
+test('openrouter adapter: request forwards tools and preserves tool messages', async () => {
+  let seenBody: Record<string, unknown> = {};
+  const adapter = new OpenRouterAdapter({
+    baseUrl: BASE_URL,
+    fetchImpl: (async (_url: string | URL | Request, init?: RequestInit) => {
+      seenBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      return new Response(
+        JSON.stringify(
+          makeChatResponse({
+            choices: [
+              { index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' },
+            ],
+          }),
+        ),
+        { status: 200 },
+      );
+    }) as unknown as typeof fetch,
+  });
+
+  await adapter.chat(
+    makeReq({
+      tools: OR_TOOLS,
+      tool_choice: 'auto',
+      messages: [
+        { role: 'user', content: 'capital of India?' },
+        { role: 'assistant', content: null, tool_calls: OR_TOOL_CALLS },
+        { role: 'tool', content: 'New Delhi', tool_call_id: 'call_1' },
+      ],
+    }),
+    makeCredential(),
+  );
+
+  assert.deepEqual(seenBody.tools, OR_TOOLS);
+  assert.equal(seenBody.tool_choice, 'auto');
+  const messages = seenBody.messages as Array<Record<string, unknown>>;
+  assert.ok(messages[1]?.tool_calls !== undefined, 'assistant tool_calls must survive');
+  assert.equal(messages[2]?.role, 'tool');
+  assert.equal(messages[2]?.tool_call_id, 'call_1');
+});
+
+test('openrouter adapter: response surfaces tool_calls and the tool_calls finish reason', async () => {
+  const adapter = new OpenRouterAdapter({
+    baseUrl: BASE_URL,
+    fetchImpl: (async () =>
+      new Response(
+        JSON.stringify(
+          makeChatResponse({
+            choices: [
+              {
+                index: 0,
+                message: { role: 'assistant', content: null, tool_calls: OR_TOOL_CALLS },
+                finish_reason: 'tool_calls',
+              },
+            ],
+          }),
+        ),
+        { status: 200 },
+      )) as unknown as typeof fetch,
+  });
+
+  const result = await adapter.chat(makeReq(), makeCredential());
+  const choice = result.choices[0]!;
+  assert.equal(choice.finish_reason, 'tool_calls');
+  assert.equal(choice.message.tool_calls?.[0]?.function.name, 'get_city');
 });

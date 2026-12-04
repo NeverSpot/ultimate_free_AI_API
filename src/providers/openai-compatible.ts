@@ -36,7 +36,15 @@ interface ChatCompletionResponse {
   model?: string;
   choices?: Array<{
     index?: number;
-    message?: { role?: string; content?: string | null };
+    message?: {
+      role?: string;
+      content?: string | null;
+      tool_calls?: Array<{
+        id: string;
+        type: 'function';
+        function: { name: string; arguments: string };
+      }>;
+    };
     finish_reason?: string | null;
   }>;
   usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
@@ -227,7 +235,15 @@ export class OpenAiCompatibleAdapter implements ProviderAdapter {
   private requestBody(req: CanonicalRequest, stream: boolean): Record<string, unknown> {
     return {
       model: req.model ?? '',
-      messages: req.messages.map((m) => ({ role: m.role, content: m.content })),
+      // Tool fields must survive: flattening to {role, content} silently drops the
+      // model's requested calls and the `role: 'tool'` results, which ends the agent
+      // loop with no error at all.
+      messages: req.messages.map((m) => ({
+        role: m.role,
+        content: m.content,
+        ...(m.tool_calls !== undefined ? { tool_calls: m.tool_calls } : {}),
+        ...(m.tool_call_id !== undefined ? { tool_call_id: m.tool_call_id } : {}),
+      })),
       temperature: req.temperature,
       top_p: req.top_p,
       max_tokens: req.max_tokens,
@@ -235,6 +251,8 @@ export class OpenAiCompatibleAdapter implements ProviderAdapter {
       response_format: req.response_format,
       stream,
       user: req.user,
+      ...(req.tools !== undefined ? { tools: req.tools } : {}),
+      ...(req.tool_choice !== undefined ? { tool_choice: req.tool_choice } : {}),
     };
   }
 
@@ -301,6 +319,9 @@ export class OpenAiCompatibleAdapter implements ProviderAdapter {
           message: {
             role: (choice.message.role as 'system' | 'user' | 'assistant') ?? 'assistant',
             content: choice.message.content ?? null,
+            ...(choice.message.tool_calls !== undefined
+              ? { tool_calls: choice.message.tool_calls }
+              : {}),
           },
           finish_reason: mapChatFinishReason(choice.finish_reason),
         },

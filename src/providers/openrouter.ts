@@ -11,7 +11,16 @@ const DEFAULT_BASE_URL = 'https://openrouter.ai/api/v1';
 
 interface OpenRouterChatCompletionRequest {
   model: string;
-  messages: Array<{ role: string; content: string | null }>;
+  messages: Array<{
+    role: string;
+    content: string | null;
+    tool_calls?: Array<{
+      id: string;
+      type: 'function';
+      function: { name: string; arguments: string };
+    }>;
+    tool_call_id?: string;
+  }>;
   temperature?: number;
   top_p?: number;
   max_tokens?: number;
@@ -19,6 +28,8 @@ interface OpenRouterChatCompletionRequest {
   response_format?: { type: 'text' | 'json_object' };
   stream?: boolean;
   user?: string;
+  tools?: unknown[];
+  tool_choice?: unknown;
 }
 
 interface OpenRouterChatCompletionResponse {
@@ -33,6 +44,11 @@ interface OpenRouterChatCompletionResponse {
       content: string | null;
       reasoning?: string | null;
       refusal?: string | null;
+      tool_calls?: Array<{
+        id: string;
+        type: 'function';
+        function: { name: string; arguments: string };
+      }>;
     };
     finish_reason: string | null;
   }>;
@@ -53,6 +69,8 @@ interface OpenRouterModelListResponse {
     created?: number;
     context_length?: number | null;
     pricing?: Record<string, unknown>;
+    /** Present on every model OpenRouter serves; contains 'tools'/'tool_choice'. */
+    supported_parameters?: unknown;
   }>;
 }
 
@@ -127,6 +145,8 @@ export class OpenRouterAdapter implements ProviderAdapter {
     const messages = req.messages.map((m) => ({
       role: m.role,
       content: m.content,
+      ...(m.tool_calls !== undefined ? { tool_calls: m.tool_calls } : {}),
+      ...(m.tool_call_id !== undefined ? { tool_call_id: m.tool_call_id } : {}),
     }));
 
     return {
@@ -139,6 +159,8 @@ export class OpenRouterAdapter implements ProviderAdapter {
       response_format: req.response_format,
       stream: req.stream,
       user: req.user,
+      ...(req.tools !== undefined ? { tools: req.tools } : {}),
+      ...(req.tool_choice !== undefined ? { tool_choice: req.tool_choice } : {}),
     };
   }
 
@@ -237,6 +259,9 @@ export class OpenRouterAdapter implements ProviderAdapter {
             role: choice.message.role as 'system' | 'user' | 'assistant',
             // Reasoning-only replies carry `content: null`; keep it null, never "".
             content: choice.message.content ?? null,
+            ...(choice.message.tool_calls !== undefined
+              ? { tool_calls: choice.message.tool_calls }
+              : {}),
           },
           finish_reason: mapChatFinishReason(choice.finish_reason),
         },
@@ -291,6 +316,9 @@ export class OpenRouterAdapter implements ProviderAdapter {
       provider: this.id,
       context_window: model.context_length ?? null,
       is_free: isNonChatModelId(model.id) ? null : isFreePricing(model.pricing),
+      supports_tools: Array.isArray(model.supported_parameters)
+        ? model.supported_parameters.includes('tools')
+        : null,
     }));
   }
 }

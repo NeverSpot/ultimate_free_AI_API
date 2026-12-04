@@ -275,7 +275,9 @@ test('http: every non-2xx returns the OpenAI error envelope', async (t) => {
     { body: validBody, headers: {}, status: 401 },
     { body: { model: 'mock-model' }, headers: authorized, status: 400 },
     { body: { ...validBody, temperature: 'hot' }, headers: authorized, status: 400 },
-    { body: { ...validBody, tools: [] }, headers: authorized, status: 501 },
+    // `tools` is supported now (Task 1-7 of the tool-calling plan); `logprobs` still is not,
+    // so this keeps the envelope assertion alive on a genuinely unsupported field.
+    { body: { ...validBody, logprobs: 1 }, headers: authorized, status: 501 },
   ];
 
   for (const scenario of cases) {
@@ -372,4 +374,32 @@ test('http: unknown route returns 404 in the OpenAI error envelope', async (t) =
   assertErrorEnvelope(body);
   assert.equal(body.error.type, 'invalid_request_error');
   assert.equal(body.error.code, 'invalid_request');
+});
+
+test('http: a tools request is accepted by validation instead of rejected as unsupported', async (t) => {
+  const app = makeApp();
+  t.after(async () => {
+    await app.close();
+  });
+
+  const res = await post(
+    app,
+    {
+      ...validBody,
+      tools: [
+        {
+          type: 'function',
+          function: {
+            name: 'ping',
+            description: 'p',
+            parameters: { type: 'object', properties: {} },
+          },
+        },
+      ],
+    },
+    authorized,
+  );
+
+  assert.equal(res.statusCode, 200);
+  assert.notEqual(res.json().error?.code, 'unsupported');
 });

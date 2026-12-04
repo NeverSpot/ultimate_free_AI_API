@@ -10,9 +10,23 @@ import { Type, type Static } from '@sinclair/typebox';
  * `assertSupported()` decides which of those must be rejected loudly.
  */
 
+export const ToolCallSchema = Type.Object({
+  id: Type.String(),
+  type: Type.Literal('function'),
+  function: Type.Object({ name: Type.String(), arguments: Type.String() }),
+});
+
 export const ChatMessageSchema = Type.Object({
-  role: Type.Union([Type.Literal('system'), Type.Literal('user'), Type.Literal('assistant')]),
-  content: Type.Union([Type.String(), Type.Null()]),
+  role: Type.Union([
+    Type.Literal('system'),
+    Type.Literal('user'),
+    Type.Literal('assistant'),
+    Type.Literal('tool'),
+  ]),
+  // Optional because an assistant turn that only calls tools may omit it entirely.
+  content: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+  tool_calls: Type.Optional(Type.Array(ToolCallSchema)),
+  tool_call_id: Type.Optional(Type.String()),
 });
 
 export const ChatRequest = Type.Object({
@@ -32,11 +46,14 @@ export const ChatRequest = Type.Object({
   ),
   stream: Type.Optional(Type.Boolean()),
   user: Type.Optional(Type.String()),
+  tools: Type.Optional(Type.Array(Type.Unknown())),
+  tool_choice: Type.Optional(Type.Unknown()),
 });
 
 export const ChatResponseMessage = Type.Object({
   role: Type.Literal('assistant'),
   content: Type.Union([Type.String(), Type.Null()]),
+  tool_calls: Type.Optional(Type.Array(ToolCallSchema)),
 });
 
 export const ChatChoice = Type.Object({
@@ -47,6 +64,7 @@ export const ChatChoice = Type.Object({
     Type.Literal('length'),
     Type.Literal('content_filter'),
     Type.Literal('error'),
+    Type.Literal('tool_calls'),
   ]),
 });
 

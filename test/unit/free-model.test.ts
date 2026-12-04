@@ -158,3 +158,42 @@ test('resolveFreeCandidates: empty when the caller has no credentials', async ()
 
   assert.equal(candidates.length, 0);
 });
+
+test('resolveFreeCandidates: requireTools keeps only models the vendor says can call tools', async () => {
+  clearFreeModelCache();
+  const adapter = new FakeAdapter('p1', [
+    { id: 'chat-no-tools:free', is_free: true, supports_tools: false },
+    { id: 'chat-tools:free', is_free: true, supports_tools: true },
+    // Unknown capability must fail closed, not be treated as capable.
+    { id: 'unknown-capability:free', is_free: true },
+    // Capable but not free: still not a candidate.
+    { id: 'paid-tools', is_free: null, supports_tools: true },
+  ]);
+  const registry = createProviderRegistry([adapter as unknown as ProviderAdapter]);
+
+  const all = await resolveFreeCandidates(registry, [credential('p1')]);
+  assert.deepEqual(
+    all.map((c) => c.modelId),
+    ['chat-no-tools:free', 'chat-tools:free', 'unknown-capability:free'],
+  );
+
+  const toolOnly = await resolveFreeCandidates(registry, [credential('p1')], {
+    requireTools: true,
+  });
+  assert.deepEqual(
+    toolOnly.map((c) => c.modelId),
+    ['chat-tools:free'],
+  );
+});
+
+test('resolveFreeCandidates: requireTools yields nothing when no free model is capable', async () => {
+  clearFreeModelCache();
+  const adapter = new FakeAdapter('p1', [{ id: 'prose-only:free', is_free: true }]);
+  const registry = createProviderRegistry([adapter as unknown as ProviderAdapter]);
+
+  const toolOnly = await resolveFreeCandidates(registry, [credential('p1')], {
+    requireTools: true,
+  });
+
+  assert.equal(toolOnly.length, 0);
+});

@@ -575,3 +575,40 @@ test('sse: aborting while the final chunk is held delivers no further chunk', as
   const afterAbort = await iterator.next();
   assert.equal(afterAbort.done, true);
 });
+
+test('sse: tool_calls fragments are forwarded verbatim and in order', async () => {
+  const toolFrame = (delta: Record<string, unknown>, finish: string | null): string =>
+    contentFrame({
+      id: 'chatcmpl-tools',
+      model: 'test-model',
+      created: 1_731_250_000,
+      choices: [{ index: 0, delta, finish_reason: finish }],
+    });
+  const first = toolFrame(
+    {
+      tool_calls: [
+        { index: 0, id: 'call_1', type: 'function', function: { name: 'get_', arguments: '{"ci' } },
+      ],
+    },
+    null,
+  );
+  const second = toolFrame(
+    { tool_calls: [{ index: 0, function: { arguments: 'ty":"Pune"}' } }] },
+    null,
+  );
+  const last = toolFrame({}, 'tool_calls');
+
+  const body = singleReadStream([bytes(`${first}${second}${last}data: [DONE]\n\n`)]);
+  const chunks = await collectChunks(streamOpenAiChat(baseOptions(body)));
+
+  assert.equal(chunks.length, 3);
+  // Each fragment must arrive untouched: the arguments JSON is split across frames and
+  // the client accumulates it. Reassembling here would corrupt it.
+  assert.deepEqual(chunks[0]?.delta.tool_calls, [
+    { index: 0, id: 'call_1', type: 'function', function: { name: 'get_', arguments: '{"ci' } },
+  ]);
+  assert.deepEqual(chunks[1]?.delta.tool_calls, [
+    { index: 0, function: { arguments: 'ty":"Pune"}' } },
+  ]);
+  assert.equal(chunks[2]?.finish_reason, 'tool_calls');
+});

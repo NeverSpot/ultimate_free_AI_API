@@ -70,6 +70,8 @@ export function statusFor(kind: ErrorKind): number {
       return 400;
     case 'unsupported':
       return 501;
+    case 'no_capable_model':
+      return 424;
     case 'exhausted':
       return 503;
   }
@@ -84,6 +86,7 @@ export function typeFor(kind: ErrorKind): string {
     case 'too_long':
     case 'blocked':
     case 'unsupported':
+    case 'no_capable_model':
       return 'invalid_request_error';
     case 'auth':
       return 'authentication_error';
@@ -121,6 +124,8 @@ export function codeFor(kind: ErrorKind): string {
       return 'content_filter';
     case 'unsupported':
       return 'unsupported';
+    case 'no_capable_model':
+      return 'no_capable_model';
     case 'exhausted':
       return 'exhausted';
   }

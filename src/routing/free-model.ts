@@ -16,8 +16,11 @@ import type { Credential } from '../providers/types';
 /** How long a provider's free-model list is trusted before re-fetching. */
 const TTL_MS = 60 * 60 * 1000; // 1 hour
 
-/** provider id -> cached free model ids. */
-const cache = new Map<string, { ids: string[]; at: number }>();
+/** provider id -> cached free models, with whether each can call tools. */
+const cache = new Map<
+  string,
+  { models: Array<{ id: string; supports_tools: boolean }>; at: number }
+>();
 
 /** One candidate the router can rank. */
 export interface FreeCandidate {
@@ -45,9 +48,19 @@ export function isFreeRequest(model: string | undefined): boolean {
  * one lookup per provider serves every request that follows. A provider that
  * errors is skipped rather than failing the whole expansion.
  */
+export interface FreeCandidateOptions {
+  /**
+   * Keep only models the vendor says can call tools. Fails closed: a model whose
+   * capability is unknown is excluded, because routing a tool-bearing request to it
+   * yields prose instead of a call and the agent loop dies with no error.
+   */
+  requireTools?: boolean;
+}
+
 export async function resolveFreeCandidates(
   registry: ProviderRegistry,
   credentials: readonly Credential[],
+  options: FreeCandidateOptions = {},
 ): Promise<FreeCandidate[]> {
   const candidates: FreeCandidate[] = [];
 
@@ -56,23 +69,28 @@ export async function resolveFreeCandidates(
     if (adapter === undefined) continue;
 
     const cached = cache.get(credential.provider);
-    let ids: string[];
+    let models: Array<{ id: string; supports_tools: boolean }>;
 
     if (cached !== undefined && Date.now() - cached.at < TTL_MS) {
-      ids = cached.ids;
+      models = cached.models;
     } else {
       try {
         const listed = await adapter.listModels(credential);
-        ids = listed.filter((model) => model.is_free === true).map((model) => model.id);
-        cache.set(credential.provider, { ids, at: Date.now() });
+        models = listed
+          .filter((model) => model.is_free === true)
+          .map((model) => ({ id: model.id, supports_tools: model.supports_tools === true }));
+        cache.set(credential.provider, { models, at: Date.now() });
       } catch {
         continue; // provider unreachable - try the next credential
       }
     }
 
-    for (const modelId of ids) {
+    for (const model of models) {
+      if (options.requireTools === true && !model.supports_tools) {
+        continue;
+      }
       candidates.push({
-        modelId,
+        modelId: model.id,
         credential,
         providerId: credential.provider,
         adapterId: credential.provider,

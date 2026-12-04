@@ -50,6 +50,8 @@ export interface OpenAiSseOptions {
 interface StreamDelta {
   role?: string;
   content?: string | null;
+  /** Partial, index-keyed fragments forwarded exactly as the vendor sent them. */
+  tool_calls?: unknown[];
 }
 
 interface StreamChoice {
@@ -178,6 +180,8 @@ export function mapStreamFinishReason(reason: string | null | undefined): Finish
       return 'length';
     case 'content_filter':
       return 'content_filter';
+    case 'tool_calls':
+      return 'tool_calls';
     case null:
     case undefined:
       return null;
@@ -196,7 +200,9 @@ export function mapChatFinishReason(reason: string | null | undefined): FinishRe
 }
 
 function mapRole(role: string | undefined): Role | undefined {
-  return role === 'system' || role === 'user' || role === 'assistant' ? role : undefined;
+  return role === 'system' || role === 'user' || role === 'assistant' || role === 'tool'
+    ? role
+    : undefined;
 }
 
 /** Same mapping `chat()` applies wherever a frame does carry usage. */
@@ -472,6 +478,12 @@ export async function* streamOpenAiChat(opts: OpenAiSseOptions): AsyncIterable<C
         }
 
         const delta: CanonicalDelta = { content: choice.delta?.content ?? null };
+        // Decision: forward verbatim. Upstream splits the arguments JSON across frames,
+        // keyed by index, and OpenAI clients accumulate it themselves; reassembling here
+        // would only risk corrupting it.
+        if (choice.delta?.tool_calls !== undefined) {
+          delta.tool_calls = choice.delta.tool_calls;
+        }
         const role = mapRole(choice.delta?.role);
         if (role !== undefined) {
           delta.role = role;

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { OpenAiCompatibleAdapter, isFreeByRule } from '../../src/providers/openai-compatible';
 import type { Credential } from '../../src/providers/types';
-import type { CanonicalChunk, CanonicalRequest } from '../../src/core/types';
+import type { CanonicalChunk, CanonicalRequest, ToolCall } from '../../src/core/types';
 import { ProviderError } from '../../src/core/errors';
 import { mapChatFinishReason, mapStreamFinishReason } from '../../src/providers/openai-sse';
 
@@ -391,12 +391,100 @@ test('finish-reason mappers: streaming keeps an absent reason null, chat calls i
   assert.equal(mapStreamFinishReason('stop'), 'stop');
   assert.equal(mapStreamFinishReason('length'), 'length');
   assert.equal(mapStreamFinishReason('content_filter'), 'content_filter');
-  assert.equal(mapStreamFinishReason('tool_calls'), 'error');
+  assert.equal(mapStreamFinishReason('tool_calls'), 'tool_calls');
+  assert.equal(mapStreamFinishReason('made_up_reason'), 'error');
 
   assert.equal(mapChatFinishReason(undefined), 'error');
   assert.equal(mapChatFinishReason(null), 'error');
   assert.equal(mapChatFinishReason('stop'), 'stop');
   assert.equal(mapChatFinishReason('length'), 'length');
   assert.equal(mapChatFinishReason('content_filter'), 'content_filter');
-  assert.equal(mapChatFinishReason('tool_calls'), 'error');
+  assert.equal(mapChatFinishReason('tool_calls'), 'tool_calls');
+  assert.equal(mapChatFinishReason('made_up_reason'), 'error');
+});
+
+const TOOLS_FIXTURE = [
+  {
+    type: 'function',
+    function: {
+      name: 'get_city',
+      description: 'Return a capital',
+      parameters: { type: 'object', properties: {} },
+    },
+  },
+];
+
+const TOOL_CALL_FIXTURE: ToolCall[] = [
+  {
+    id: 'call_1',
+    type: 'function',
+    function: { name: 'get_city', arguments: '{"country":"India"}' },
+  },
+];
+
+test('openai-compatible: request forwards tools and preserves tool messages', async () => {
+  let seenBody: Record<string, unknown> = {};
+  const adapter = new OpenAiCompatibleAdapter({
+    id: 'groq',
+    baseUrl: BASE_URL,
+    fetchImpl: (async (_url: string | URL | Request, init?: RequestInit) => {
+      seenBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      return jsonResponse({
+        id: 'chatcmpl-tools',
+        model: 'llama-3.3-70b',
+        created: 1,
+        choices: [
+          { index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' },
+        ],
+      });
+    }) as unknown as typeof fetch,
+  });
+
+  await adapter.chat(
+    makeReq({
+      tools: TOOLS_FIXTURE,
+      tool_choice: 'auto',
+      messages: [
+        { role: 'user', content: 'capital of India?' },
+        { role: 'assistant', content: null, tool_calls: TOOL_CALL_FIXTURE },
+        { role: 'tool', content: 'New Delhi', tool_call_id: 'call_1' },
+      ],
+    }),
+    cred,
+  );
+
+  assert.deepEqual(seenBody.tools, TOOLS_FIXTURE);
+  assert.equal(seenBody.tool_choice, 'auto');
+  const messages = seenBody.messages as Array<Record<string, unknown>>;
+  // The regression this guards: flattening to {role, content} would drop both of these.
+  assert.ok(messages[1]?.tool_calls !== undefined, 'assistant tool_calls must survive');
+  assert.equal(messages[2]?.role, 'tool');
+  assert.equal(messages[2]?.tool_call_id, 'call_1');
+  assert.equal(messages[2]?.content, 'New Delhi');
+});
+
+test('openai-compatible: response surfaces tool_calls and the tool_calls finish reason', async () => {
+  const adapter = new OpenAiCompatibleAdapter({
+    id: 'groq',
+    baseUrl: BASE_URL,
+    fetchImpl: (async () =>
+      jsonResponse({
+        id: 'chatcmpl-2',
+        model: 'llama-3.3-70b',
+        created: 1,
+        choices: [
+          {
+            index: 0,
+            message: { role: 'assistant', content: null, tool_calls: TOOL_CALL_FIXTURE },
+            finish_reason: 'tool_calls',
+          },
+        ],
+      })) as unknown as typeof fetch,
+  });
+
+  const result = await adapter.chat(makeReq(), cred);
+  const choice = result.choices[0]!;
+  assert.equal(choice.finish_reason, 'tool_calls');
+  assert.equal(choice.message.tool_calls?.[0]?.function.name, 'get_city');
+  assert.equal(choice.message.tool_calls?.[0]?.function.arguments, '{"country":"India"}');
 });
