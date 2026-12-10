@@ -12,7 +12,18 @@ const FREE_SUFFIX = ':free';
 
 interface TokenHarborChatCompletionRequest {
   model: string;
-  messages: Array<{ role: string; content: string | null }>;
+  messages: Array<{
+    role: string;
+    content: string | null;
+    /** Assistant messages: the calls this message requests. */
+    tool_calls?: Array<{
+      id: string;
+      type: 'function';
+      function: { name: string; arguments: string };
+    }>;
+    /** `role: 'tool'` messages: which call this result answers. */
+    tool_call_id?: string;
+  }>;
   temperature?: number;
   top_p?: number;
   max_tokens?: number;
@@ -20,6 +31,8 @@ interface TokenHarborChatCompletionRequest {
   response_format?: { type: 'text' | 'json_object' };
   stream?: boolean;
   user?: string;
+  tools?: unknown[];
+  tool_choice?: unknown;
 }
 
 interface TokenHarborChatCompletionResponse {
@@ -32,6 +45,12 @@ interface TokenHarborChatCompletionResponse {
     message: {
       role: string;
       content: string | null;
+      /** The calls the model requested; dropping them ends an agent loop silently. */
+      tool_calls?: Array<{
+        id: string;
+        type: 'function';
+        function: { name: string; arguments: string };
+      }>;
     };
     finish_reason: string | null;
   }>;
@@ -75,6 +94,11 @@ export class TokenHarborAdapter implements ProviderAdapter {
     const messages = req.messages.map((m) => ({
       role: m.role,
       content: m.content,
+      // Tool fields must survive: flattening to {role, content} drops the calls this
+      // assistant message requested and the `role: 'tool'` results that answer them,
+      // which ends the agent loop with no error at all.
+      ...(m.tool_calls !== undefined ? { tool_calls: m.tool_calls } : {}),
+      ...(m.tool_call_id !== undefined ? { tool_call_id: m.tool_call_id } : {}),
     }));
 
     return {
@@ -87,6 +111,8 @@ export class TokenHarborAdapter implements ProviderAdapter {
       response_format: req.response_format,
       stream: req.stream,
       user: req.user,
+      ...(req.tools !== undefined ? { tools: req.tools } : {}),
+      ...(req.tool_choice !== undefined ? { tool_choice: req.tool_choice } : {}),
     };
   }
 
@@ -170,6 +196,9 @@ export class TokenHarborAdapter implements ProviderAdapter {
           message: {
             role: choice.message.role as 'system' | 'user' | 'assistant',
             content: choice.message.content,
+            ...(choice.message.tool_calls !== undefined
+              ? { tool_calls: choice.message.tool_calls }
+              : {}),
           },
           finish_reason: mapChatFinishReason(choice.finish_reason),
         },
@@ -225,6 +254,10 @@ export class TokenHarborAdapter implements ProviderAdapter {
       owned_by: model.owned_by,
       context_window: model.context_length ?? null,
       is_free: model.id.endsWith(FREE_SUFFIX) ? true : null,
+      // The vendor publishes a per-model `tool_call` flag and means it: every model
+      // on this wire declares true. Only a positive declaration counts, so a missing
+      // or false flag stays "not measured" and a tool request fails closed.
+      supports_tools: model.tool_call === true ? true : null,
     }));
   }
 }

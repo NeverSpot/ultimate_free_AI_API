@@ -27,6 +27,19 @@ export type FreeModelRule =
   | { kind: 'pricing-zero' }
   | { kind: 'unknown' };
 
+/**
+ * How a provider's `/models` answer is turned into `supports_tools`.
+ *
+ * Every OpenAI-compatible vendor publishes no capability flag, so `supports_tools`
+ * would read `null` for models that call tools perfectly well — and a tool-bearing
+ * request fails closed on unknown (`no_capable_model`, HTTP 424), which is what kept
+ * agent clients off Groq and Mistral. `ids` is therefore a *measurement*: model ids
+ * this gateway watched return a real `tool_calls` payload. A missing rule or
+ * `unknown` stays no-evidence, and no evidence never reads as capable.
+ */
+export type ToolSupportRule =
+  { kind: 'ids'; ids: readonly string[] } | { kind: 'all' } | { kind: 'unknown' };
+
 /** `legacy` rows keep their hand-written adapter; the rest are built from the catalog. */
 export type ProviderWire = 'openai' | 'replicate' | 'legacy';
 
@@ -39,6 +52,11 @@ export interface ProviderSpec {
   baseUrl: string;
   keyEnvVar: string;
   freeRule: FreeModelRule;
+  /**
+   * Evidence that a model calls tools, for wires that publish no capability flag.
+   * Absent means unmeasured, which routing treats as not capable (fails closed).
+   */
+  toolsRule?: ToolSupportRule;
   /** One sentence for the keys screen: what "free" means for this provider. */
   freeNote: string;
   signupUrl: string;
@@ -95,6 +113,11 @@ export const PROVIDER_SPECS: readonly ProviderSpec[] = [
     baseUrl: 'https://api.groq.com/openai/v1',
     keyEnvVar: 'GROQ_KEYS',
     freeRule: { kind: 'all' },
+    // Measured 2026-12-10: each of these returned a real tool_calls payload.
+    toolsRule: {
+      kind: 'ids',
+      ids: ['qwen/qwen3.8-27b', 'openai/gpt-oss-20b', 'openai/gpt-oss-120b'],
+    },
     freeNote: 'Free plan: requests per minute and per day, no card required.',
     signupUrl: 'https://console.groq.com',
     docsUrl: 'https://console.groq.com/docs',
@@ -143,6 +166,11 @@ export const PROVIDER_SPECS: readonly ProviderSpec[] = [
     baseUrl: 'https://api.mistral.ai/v1',
     keyEnvVar: 'MISTRAL_KEYS',
     freeRule: { kind: 'all' },
+    // Measured 2026-12-10: the codestral and ministral chat models call tools.
+    toolsRule: {
+      kind: 'ids',
+      ids: ['codestral-2508', 'codestral-latest', 'ministral-14b-2512', 'ministral-14b-latest'],
+    },
     freeNote: 'Free experiment plan: a daily token quota at low rate limits.',
     signupUrl: 'https://console.mistral.ai',
     docsUrl: 'https://docs.mistral.ai',

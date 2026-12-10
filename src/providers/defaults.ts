@@ -1,4 +1,9 @@
-import { PROVIDER_SPECS, isProviderEnabled, type ProviderSpec } from './catalog';
+import {
+  PROVIDER_SPECS,
+  isProviderEnabled,
+  type ProviderSpec,
+  type ToolSupportRule,
+} from './catalog';
 import { NvidiaNimAdapter } from './nvidia-nim';
 import { OpenAiCompatibleAdapter } from './openai-compatible';
 import { OpenRouterAdapter } from './openrouter';
@@ -19,10 +24,21 @@ import type { ProviderAdapter, ProviderId } from './types';
  * router, while a provider with a key and no adapter would silently vanish from routing.
  */
 
-const LEGACY_ADAPTERS: Readonly<Record<string, () => ProviderAdapter>> = {
+/**
+ * `{ toolsRule }` or `{}`.
+ *
+ * A rule that is absent must stay absent: passing `toolsRule: undefined` explicitly
+ * is rejected under `exactOptionalPropertyTypes`, and "unmeasured" has to reach the
+ * adapter as "unmeasured" — it must never look like "no tools".
+ */
+function toolsRuleOption(spec: ProviderSpec): { toolsRule?: ToolSupportRule } {
+  return spec.toolsRule === undefined ? {} : { toolsRule: spec.toolsRule };
+}
+
+const LEGACY_ADAPTERS: Readonly<Record<string, (spec: ProviderSpec) => ProviderAdapter>> = {
   // These three predate the catalog and carry behaviour (free detection, error
   // profiles) that is not worth re-deriving through the generic adapter.
-  nvidia: () => new NvidiaNimAdapter(),
+  nvidia: (spec) => new NvidiaNimAdapter(toolsRuleOption(spec)),
   openrouter: () => new OpenRouterAdapter(),
   tokenharbor: () => new TokenHarborAdapter(),
 };
@@ -65,7 +81,7 @@ export function createAdapter(
 ): ProviderAdapter {
   const legacy = LEGACY_ADAPTERS[spec.id];
   if (legacy !== undefined) {
-    return legacy();
+    return legacy(spec);
   }
 
   const { baseUrl, missing } = resolveBaseUrl(spec, env);
@@ -78,6 +94,7 @@ export function createAdapter(
     id: spec.id,
     baseUrl,
     freeRule: spec.freeRule,
+    ...toolsRuleOption(spec),
     ...(missing === undefined
       ? {}
       : { unavailableReason: `${missing} is not set, so ${spec.name} cannot be used` }),

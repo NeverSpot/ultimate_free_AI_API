@@ -3,7 +3,7 @@ import type { CanonicalChunk, CanonicalRequest, CanonicalResponse, Usage } from 
 import type { Credential, ModelInfo, ProviderAdapter, ProviderId } from './types';
 import { ProviderError } from '../core/errors';
 import { ERROR_PROFILES, classifyStatus, parseErrorBody } from '../resilience/classify';
-import type { FreeModelRule } from './catalog';
+import type { FreeModelRule, ToolSupportRule } from './catalog';
 import { mapChatFinishReason, streamOpenAiChat } from './openai-sse';
 
 /**
@@ -20,6 +20,12 @@ export interface OpenAiCompatibleOptions {
   baseUrl: string;
   /** How `listModels` decides `is_free`. Defaults to "no signal" (`null`). */
   freeRule?: FreeModelRule;
+  /**
+   * Evidence that a model calls tools. Vendors on the OpenAI wire publish no
+   * capability flag, so without this every tool-bearing request to this provider
+   * fails closed with `no_capable_model`.
+   */
+  toolsRule?: ToolSupportRule;
   /** Provider-specific headers, e.g. an app name some providers require. */
   extraHeaders?: Readonly<Record<string, string>>;
   fetchImpl?: typeof fetch;
@@ -163,6 +169,29 @@ export function isFreeByRule(
   }
 }
 
+/**
+ * Apply a provider's tool-support rule to one model id.
+ *
+ * `null` means "not measured": the router refuses to send a tool-bearing request
+ * there rather than risk prose where the caller expected a tool call.
+ */
+export function isToolCapableByRule(
+  rule: ToolSupportRule | undefined,
+  modelId: string,
+): boolean | null {
+  if (rule === undefined) {
+    return null;
+  }
+  switch (rule.kind) {
+    case 'all':
+      return true;
+    case 'ids':
+      return rule.ids.includes(modelId) ? true : null;
+    case 'unknown':
+      return null;
+  }
+}
+
 function isAbortError(error: unknown): boolean {
   return (
     typeof error === 'object' &&
@@ -179,6 +208,7 @@ export class OpenAiCompatibleAdapter implements ProviderAdapter {
 
   private readonly baseUrl: string;
   private readonly freeRule: FreeModelRule;
+  private readonly toolsRule: ToolSupportRule | undefined;
   private readonly extraHeaders: Readonly<Record<string, string>>;
   private readonly fetchImpl: typeof fetch;
   private readonly unavailableReason: string | undefined;
@@ -187,6 +217,7 @@ export class OpenAiCompatibleAdapter implements ProviderAdapter {
     this.id = options.id;
     this.baseUrl = options.baseUrl.replace(/\/+$/, '');
     this.freeRule = options.freeRule ?? { kind: 'unknown' };
+    this.toolsRule = options.toolsRule;
     this.extraHeaders = options.extraHeaders ?? {};
     this.fetchImpl = options.fetchImpl ?? fetch;
     this.unavailableReason = options.unavailableReason;
@@ -419,6 +450,7 @@ export class OpenAiCompatibleAdapter implements ProviderAdapter {
         provider: this.id,
         context_window: row.context_length ?? row.context_window ?? null,
         is_free: isFreeByRule(this.freeRule, { id: row.id, pricing: row.pricing }),
+        supports_tools: isToolCapableByRule(this.toolsRule, row.id),
       });
     }
     return models;

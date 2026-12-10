@@ -4,13 +4,25 @@ import type { Credential, ModelInfo, ProviderAdapter, ProviderId } from './types
 import { ProviderError } from '../core/errors';
 import { ERROR_PROFILES, classifyStatus, parseErrorBody } from '../resilience/classify';
 import { mapChatFinishReason, streamOpenAiChat } from './openai-sse';
-import { isNonChatModelId } from './openai-compatible';
+import { isNonChatModelId, isToolCapableByRule } from './openai-compatible';
+import type { ToolSupportRule } from './catalog';
 
 const DEFAULT_BASE_URL = 'https://integrate.api.nvidia.com/v1';
 
 interface NvidiaChatCompletionRequest {
   model: string;
-  messages: Array<{ role: string; content: string | null }>;
+  messages: Array<{
+    role: string;
+    content: string | null;
+    /** Assistant messages: the calls this message requests. */
+    tool_calls?: Array<{
+      id: string;
+      type: 'function';
+      function: { name: string; arguments: string };
+    }>;
+    /** `role: 'tool'` messages: which call this result answers. */
+    tool_call_id?: string;
+  }>;
   temperature?: number;
   top_p?: number;
   max_tokens?: number;
@@ -18,6 +30,8 @@ interface NvidiaChatCompletionRequest {
   response_format?: { type: 'text' | 'json_object' };
   stream?: boolean;
   user?: string;
+  tools?: unknown[];
+  tool_choice?: unknown;
 }
 
 interface NvidiaChatCompletionResponse {
@@ -32,6 +46,12 @@ interface NvidiaChatCompletionResponse {
       content: string | null;
       refusal?: string | null;
       reasoning_content?: string;
+      /** The calls the model requested; dropping them ends an agent loop silently. */
+      tool_calls?: Array<{
+        id: string;
+        type: 'function';
+        function: { name: string; arguments: string };
+      }>;
     };
     finish_reason: string | null;
     logprobs?: unknown;
@@ -76,16 +96,25 @@ export class NvidiaNimAdapter implements ProviderAdapter {
 
   private readonly baseUrl: string;
   private readonly fetchImpl: typeof fetch;
+  private readonly toolsRule: ToolSupportRule | undefined;
 
-  constructor(options: { baseUrl?: string; fetchImpl?: typeof fetch } = {}) {
+  constructor(
+    options: { baseUrl?: string; fetchImpl?: typeof fetch; toolsRule?: ToolSupportRule } = {},
+  ) {
     this.baseUrl = options.baseUrl ?? DEFAULT_BASE_URL;
     this.fetchImpl = options.fetchImpl ?? fetch;
+    this.toolsRule = options.toolsRule;
   }
 
   private buildRequestBody(req: CanonicalRequest): NvidiaChatCompletionRequest {
     const messages = req.messages.map((m) => ({
       role: m.role,
       content: m.content,
+      // Tool fields must survive: flattening to {role, content} drops the calls this
+      // assistant message requested and the `role: 'tool'` results that answer them,
+      // which ends the agent loop with no error at all.
+      ...(m.tool_calls !== undefined ? { tool_calls: m.tool_calls } : {}),
+      ...(m.tool_call_id !== undefined ? { tool_call_id: m.tool_call_id } : {}),
     }));
 
     return {
@@ -98,6 +127,8 @@ export class NvidiaNimAdapter implements ProviderAdapter {
       response_format: req.response_format,
       stream: req.stream,
       user: req.user,
+      ...(req.tools !== undefined ? { tools: req.tools } : {}),
+      ...(req.tool_choice !== undefined ? { tool_choice: req.tool_choice } : {}),
     };
   }
 
@@ -181,6 +212,9 @@ export class NvidiaNimAdapter implements ProviderAdapter {
           message: {
             role: choice.message.role as 'system' | 'user' | 'assistant',
             content: choice.message.content,
+            ...(choice.message.tool_calls !== undefined
+              ? { tool_calls: choice.message.tool_calls }
+              : {}),
           },
           finish_reason: mapChatFinishReason(choice.finish_reason),
         },
@@ -236,6 +270,7 @@ export class NvidiaNimAdapter implements ProviderAdapter {
       owned_by: model.owned_by,
       context_window: null,
       is_free: isNvidiaFreeChatModel(model.id, this.baseUrl),
+      supports_tools: isToolCapableByRule(this.toolsRule, model.id),
     }));
   }
 }
