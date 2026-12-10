@@ -33,7 +33,7 @@
     "clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
     "netlify:prepare": "node scripts/netlify-entry.mjs",
     "netlify:clean": "node scripts/netlify-clean.mjs",
-    "deploy:netlify:api": "npm run netlify:prepare && netlify deploy --prod; npm run netlify:clean"
+    "deploy:netlify:api": "npm run netlify:prepare && netlify deploy --prod && npm run netlify:clean"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

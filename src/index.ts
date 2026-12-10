@@ -1,5 +1,6 @@
 import { loadConfig } from './config/env';
 import { createDbClient } from './db/client';
+import { runMigrations } from './db/migrate';
 import { createGatewayKeyAuth } from './http/middleware/gateway-key-auth';
 import { buildServer } from './http/server';
 import { createUserModel } from './models/user';
@@ -27,11 +28,21 @@ async function main(): Promise<void> {
     secret: 'mock-secret',
   };
 
-  const databaseUrl = process.env.DATABASE_URL;
+  // Netlify Database injects its read-write connection string as NETLIFY_DB_URL;
+  // DATABASE_URL stays the local/dev override. Prefer the platform value so a
+  // stale DATABASE_URL in the site environment cannot point at a dead database.
+  const databaseUrl = process.env.NETLIFY_DB_URL ?? process.env.DATABASE_URL;
   if (!databaseUrl) {
     throw new Error('DATABASE_URL is required');
   }
   const db = createDbClient(databaseUrl);
+  // Netlify Database provisions an empty cluster; apply the migrations this build
+  // ships with before serving traffic. The ledger makes a cold start a no-op and
+  // the advisory lock serialises concurrent boots, so this is safe to repeat.
+  if (process.env.NETLIFY_DB_URL !== undefined) {
+    const migrated = await runMigrations(db);
+    console.log(`db: ${migrated.applied.length} applied, ${migrated.skipped.length} skipped`);
+  }
   // Reversible storage of the gateway key: lets login re-issue the same key
   // instead of forcing a "Get New" + password re-entry.
   const userStore = createUserModel(db, config.encryptionKey);

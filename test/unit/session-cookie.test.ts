@@ -24,10 +24,15 @@ test('clear: Max-Age=0 + same attrs', () => {
   assert.match(c, /Secure/);
 });
 
-test('no domain keeps the host-only SameSite=Strict cookie', () => {
+test('no domain keeps the cookie host-only and uses SameSite=None in production', () => {
   const c = sessionCookie.serialize('tok', 'production');
-  assert.match(c, /SameSite=Strict/);
+  assert.match(c, /SameSite=None/);
+  assert.match(c, /Secure/);
   assert.doesNotMatch(c, /Domain=/);
+});
+
+test('outside production a domainless cookie stays SameSite=Strict', () => {
+  assert.match(sessionCookie.serialize('tok', 'test'), /SameSite=Strict/);
 });
 
 test('a cookie domain relaxes SameSite to Lax and scopes the cookie', () => {

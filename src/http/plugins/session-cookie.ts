@@ -4,17 +4,20 @@ const MAX_AGE = 60 * 60 * 24 * 7; // 7 days
 /**
  * Attributes shared by the session cookie. `Secure` is added only in production.
  *
- * A split deployment (frontend on one host, API on another subdomain of the same
- * registrable domain) needs a cross-subdomain cookie, so when `cookieDomain` is
- * set the cookie carries `Domain=` and relaxes to `SameSite=Lax`. `Lax` keeps
- * `HttpOnly` + `Secure` and still blocks cross-site POSTs; it only permits the
- * sibling subdomain to receive the cookie on top-level navigation. Without a
- * domain the cookie stays host-only and `SameSite=Strict`, as before.
+ * Three deployment shapes, and the SameSite value follows from them:
+ * - same origin (Docker/nginx proxying `/v1`): host-only, `SameSite=Strict`.
+ * - sibling subdomains (`app.example.com` + `api.example.com`): `cookieDomain`
+ *   set, so the cookie carries `Domain=` and relaxes to `SameSite=Lax`.
+ * - two hosts with no shared registrable domain (e.g. two `*.netlify.app`
+ *   sites): production without a domain falls back to `SameSite=None`, because
+ *   the frontend's fetch is cross-site and a Strict/Lax cookie is never attached
+ *   to it. `None` is only valid alongside `Secure`, which production sets.
  */
 function attributes(nodeEnv: string, cookieDomain?: string, maxAge = MAX_AGE): string {
   const secure = nodeEnv === 'production' ? '; Secure' : '';
   const domain = cookieDomain === undefined ? '' : `; Domain=${cookieDomain}`;
-  const sameSite = cookieDomain === undefined ? 'Strict' : 'Lax';
+  const sameSite =
+    cookieDomain !== undefined ? 'Lax' : nodeEnv === 'production' ? 'None' : 'Strict';
   return `Path=/; HttpOnly; SameSite=${sameSite}; Max-Age=${maxAge}${secure}${domain}`;
 }
 

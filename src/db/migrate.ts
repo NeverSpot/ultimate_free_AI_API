@@ -115,7 +115,7 @@ async function applyMigration(client: DbClient, migration: Migration): Promise<v
  * above takes an explicit client so tests and future callers stay env-free.
  */
 async function main(): Promise<void> {
-  const connectionString = process.env.DATABASE_URL?.trim();
+  const connectionString = (process.env.NETLIFY_DB_URL ?? process.env.DATABASE_URL)?.trim();
   if (connectionString === undefined || connectionString.length === 0) {
     console.error('db:migrate: DATABASE_URL is required');
     process.exitCode = 1;

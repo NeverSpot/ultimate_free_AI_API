@@ -23,7 +23,7 @@ interface SpendCapRow {
  * so importing this module stays hermetic when the env var is absent.
  */
 function spendCapDb(): DbClient {
-  const connectionString = process.env.DATABASE_URL?.trim() ?? '';
+  const connectionString = (process.env.NETLIFY_DB_URL ?? process.env.DATABASE_URL)?.trim() ?? '';
   if (connectionString.length === 0) {
     throw new Error('spend-cap: DATABASE_URL is required');
   }
