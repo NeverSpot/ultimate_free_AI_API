@@ -114,6 +114,37 @@ test('accounting store: re-queues records on failure and invokes onError', async
   await store.close();
 });
 
+test('accounting store: an uncastable credential id cannot poison the queue', async () => {
+  const { client, queries } = createFakeDbClient();
+  const errors: Error[] = [];
+  const store = new AccountingStore(client, {
+    batchSize: 100,
+    flushIntervalMs: 60_000,
+    onError: (err) => errors.push(err),
+  });
+
+  // The Phase-A mock credential id is not a uuid, and `requests.credential_id` is.
+  // A failed batch is re-queued, so one such record used to fail every later flush:
+  // accounting stopped for the whole process, and the queue grew without bound.
+  store.record(
+    sampleRecord({ requestId: 'mock-1', provider: 'mock', credentialId: 'mock-credential' }),
+  );
+  const flushed = await store.flush();
+
+  assert.equal(errors.length, 0, 'a bad credential id must not reach Postgres');
+  assert.equal(flushed, 1);
+  // 18 columns per row, credential_id is the 5th.
+  assert.equal(queries[0]!.params[4], null, 'the dimension is lost, the pipeline is not');
+
+  // A real uuid still round-trips, and the queue keeps working afterwards.
+  const realId = '3f2b8a44-1c9e-4d7f-9a11-8e5c2b6d4f01';
+  store.record(sampleRecord({ requestId: 'real-1', credentialId: realId }));
+  await store.flush();
+  assert.equal(queries[1]!.params[4], realId);
+
+  await store.close();
+});
+
 test('accounting store: close is idempotent and flushes remaining records', async () => {
   const { client, queries } = createFakeDbClient();
   const store = new AccountingStore(client, { batchSize: 100 });

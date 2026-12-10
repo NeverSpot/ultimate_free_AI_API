@@ -49,6 +49,24 @@ export interface AccountingStoreOptions {
 }
 
 /**
+ * `requests.credential_id` is a uuid column, and a value Postgres cannot cast fails
+ * the whole batch. `flush()` re-queues a failed batch, so one such record fails every
+ * later flush too — accounting stops for the process and the queue grows without
+ * bound. A credential id we cannot cast is therefore recorded as absent: the
+ * dimension is lost, the pipeline is not, and `provider` still names the traffic.
+ */
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function sanitizeRecord(record: AccountingRecord): AccountingRecord {
+  if (record.credentialId === undefined || UUID_PATTERN.test(record.credentialId)) {
+    return record;
+  }
+  const copy = { ...record };
+  delete copy.credentialId;
+  return copy;
+}
+
+/**
  * Batched accounting store.
  *
  * Records are queued and flushed in batches. The flush is triggered by:
@@ -80,7 +98,7 @@ export class AccountingStore {
   /** Queue a record for batched insert. Non-blocking. */
   record(record: AccountingRecord): void {
     if (this.closed) return;
-    this.queue.push(record);
+    this.queue.push(sanitizeRecord(record));
     if (this.queue.length >= this.batchSize) {
       void this.flush();
     } else if (this.flushTimer === undefined) {
