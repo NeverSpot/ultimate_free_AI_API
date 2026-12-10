@@ -2,7 +2,12 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Fastify from 'fastify';
 import { ProviderError, type ErrorKind } from '../../src/core/errors';
-import { execute, type AdapterMapEntry, type Candidate } from '../../src/core/execute';
+import {
+  execute,
+  isUsableCompletion,
+  type AdapterMapEntry,
+  type Candidate,
+} from '../../src/core/execute';
 import type { CanonicalRequest } from '../../src/core/types';
 import { registerChatCompletions } from '../../src/http/routes/chat-completions';
 import type { Config } from '../../src/config/env';
@@ -759,4 +764,151 @@ test('http route: chat-completions wires execute() and maps rate_limited to 429 
   const rlBody = rlRes.json() as { error: { type: string; code: string } };
   assert.equal(rlBody.error.type, 'rate_limit_error');
   assert.equal(rlBody.error.code, 'rate_limited');
+});
+
+test('execute: an empty completion is a failed attempt, not a success', async () => {
+  const now = BASE_TIME;
+  const c1 = makeCred('cred-1', 'p1');
+  const c2 = makeCred('cred-2', 'p2');
+  // Reality observed from OpenRouter's stealth/tinsel-alpha: HTTP 200, content null,
+  // finish_reason 'length', 0 completion tokens.
+  const empty = new MockProviderAdapter({
+    id: 'p1',
+    model: 'm1',
+    content: '',
+    finishReason: 'length',
+    now: () => now,
+  });
+  const good = new MockProviderAdapter({
+    id: 'p2',
+    model: 'm2',
+    content: 'real answer',
+    now: () => now,
+  });
+  const candidates: Candidate[] = [
+    { modelId: 'm1', credential: c1, providerId: 'p1', adapterId: 'p1' },
+    { modelId: 'm2', credential: c2, providerId: 'p2', adapterId: 'p2' },
+  ];
+  const adapterMap = new Map<string, AdapterMapEntry>([
+    ['p1', { adapter: empty, providerId: 'p1' }],
+    ['p2', { adapter: good, providerId: 'p2' }],
+  ]);
+  const policies = new Map<string, LimitPolicy>([
+    ['m1', { rpm: 10, observable: 'inferred' }],
+    ['m2', { rpm: 10, observable: 'inferred' }],
+  ]);
+  const fakeLedger = makeFakeLedger();
+  const fakeBreaker = makeFakeBreaker();
+
+  const res = await execute(
+    makeRequest('m1'),
+    candidates,
+    fakeLedger.ledger,
+    policies,
+    adapterMap,
+    fakeBreaker.breaker,
+    {
+      clock: () => now,
+      lru: new Map(),
+    },
+  );
+
+  assert.equal(res.choices[0]?.message.content, 'real answer');
+  assert.equal(empty.getCallCount(), 1);
+  // Only the usable attempt is billed and committed; the empty one is released.
+  assert.equal(fakeLedger.commits.length, 1);
+  assert.equal(fakeLedger.releases.length, 1);
+  assert.equal(fakeBreaker.failures.length, 1);
+  assert.equal(fakeBreaker.successes.length, 1);
+});
+
+test('execute: when every candidate returns an empty completion the request fails with 502', async () => {
+  const now = BASE_TIME;
+  const c1 = makeCred('cred-1', 'p1');
+  const empty = new MockProviderAdapter({
+    id: 'p1',
+    model: 'm1',
+    content: '',
+    finishReason: 'length',
+    now: () => now,
+  });
+  const candidates: Candidate[] = [
+    { modelId: 'm1', credential: c1, providerId: 'p1', adapterId: 'p1' },
+  ];
+  const adapterMap = new Map<string, AdapterMapEntry>([
+    ['p1', { adapter: empty, providerId: 'p1' }],
+  ]);
+  const policies = new Map<string, LimitPolicy>([['m1', { rpm: 10, observable: 'inferred' }]]);
+
+  await assert.rejects(
+    () =>
+      execute(
+        makeRequest('m1'),
+        candidates,
+        makeFakeLedger().ledger,
+        policies,
+        adapterMap,
+        makeFakeBreaker().breaker,
+        {
+          clock: () => now,
+          lru: new Map(),
+        },
+      ),
+    (err: unknown) => {
+      assert.ok(err instanceof ProviderError);
+      assert.equal(err.status, 502);
+      assert.match(err.message, /empty/i);
+      return true;
+    },
+  );
+});
+
+test('isUsableCompletion: tool_calls-only and whitespace answers are judged correctly', () => {
+  const base = {
+    id: 'r',
+    model: 'm',
+    created: 0,
+    usage: { prompt_tokens: 1, completion_tokens: 0, total_tokens: 1 },
+  };
+  const withChoice = (
+    message: Record<string, unknown>,
+    finish: 'stop' | 'length' | 'tool_calls',
+  ) => ({
+    ...base,
+    choices: [{ index: 0, finish_reason: finish, message: message as never }],
+  });
+
+  // A tool call is an answer, even though content is null.
+  assert.equal(
+    isUsableCompletion(
+      withChoice(
+        {
+          role: 'assistant',
+          content: null,
+          tool_calls: [
+            { id: 'call_1', type: 'function', function: { name: 'f', arguments: '{}' } },
+          ],
+        },
+        'tool_calls',
+      ) as never,
+    ),
+    true,
+  );
+  assert.equal(
+    isUsableCompletion(withChoice({ role: 'assistant', content: 'hi' }, 'stop') as never),
+    true,
+  );
+  // The stealth-model shape that caused the bug.
+  assert.equal(
+    isUsableCompletion(withChoice({ role: 'assistant', content: null }, 'length') as never),
+    false,
+  );
+  assert.equal(
+    isUsableCompletion(withChoice({ role: 'assistant', content: '   ' }, 'stop') as never),
+    false,
+  );
+  assert.equal(
+    isUsableCompletion(withChoice({ role: 'assistant', content: '' }, 'stop') as never),
+    false,
+  );
 });

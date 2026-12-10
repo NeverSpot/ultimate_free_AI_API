@@ -180,6 +180,22 @@ function toProviderError(err: unknown, providerId: string): ProviderError {
  * Rank -> reserve -> call -> classify -> park/break/next.
  * Returns a canonical response or throws the last ProviderError.
  */
+/**
+ * A 200 carrying no text and no tool calls is not an answer.
+ *
+ * Free upstreams do return `{ content: null, finish_reason: 'length' }` with zero
+ * completion tokens. Forwarding that as success tells the client its request worked
+ * when nothing was generated, so the router must treat it as a failed attempt and
+ * fail over to the next candidate.
+ */
+export function isUsableCompletion(response: CanonicalResponse): boolean {
+  return response.choices.some((choice) => {
+    const message = choice.message as { content?: string | null; tool_calls?: unknown[] | null };
+    if ((message.content ?? '').trim().length > 0) return true;
+    return Array.isArray(message.tool_calls) && message.tool_calls.length > 0;
+  });
+}
+
 export async function execute(
   request: CanonicalRequest,
   candidates: ReadonlyArray<Candidate>,
@@ -343,6 +359,15 @@ export async function execute(
           providerId,
           signal,
         );
+
+        // Empty completions are upstream failures, not successes: fail over and trip the
+        // breaker so a model that never produces text is not picked again.
+        if (!isUsableCompletion(response)) {
+          throw new ProviderError('upstream', 'Upstream returned an empty completion', {
+            status: 502,
+            provider: providerId,
+          });
+        }
 
         await breaker.recordSuccess(bTarget);
         if (reservation !== undefined) {
