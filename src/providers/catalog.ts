@@ -76,6 +76,10 @@ export const PROVIDER_SPECS: readonly ProviderSpec[] = [
     baseUrl: 'https://integrate.api.nvidia.com/v1',
     keyEnvVar: 'NVIDIA_NIM_KEYS',
     freeRule: { kind: 'unknown' },
+    // Measured 2026-12-10: 7/7 tool calls (5 x max_tokens 400, 2 x 150) on this model,
+    // 3-7s each. Other NIM chat models answered in prose, so only this id is claimed;
+    // a wrong claim here stalls an agent loop instead of failing loudly.
+    toolsRule: { kind: 'ids', ids: ['minimaxai/minimax-m3.1-flash'] },
     freeNote: 'Credit-based developer access; the model list carries no free flag.',
     signupUrl: 'https://build.nvidia.com',
     docsUrl: 'https://docs.api.nvidia.com',
