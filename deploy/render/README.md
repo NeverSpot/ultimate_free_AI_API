@@ -64,7 +64,8 @@ browser — and the Next server that reads the `jwt` cookie in `/keys` — stay 
 Replace `REPLACE-WITH-GATEWAY.northflank.app` with `https://<service>.onrender.com`.
 
 Set the Vercel project **Root Directory** to `frontend`, and do not let it read the
-root `vercel.json` (that one declares a container service for a different topology).
+multi-service config now kept at `deploy/vercel/vercel.json` (that one declares a container
+service for a different topology).
 
 ## 5. Verify
 

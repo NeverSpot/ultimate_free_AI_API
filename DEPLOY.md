@@ -56,8 +56,9 @@ npm run start          # or upload the static output to your host
 ```
 
 `NEXT_PUBLIC_API_URL` must include the `/v1` suffix. Because it is inlined at build time, changing
-the API host requires a rebuild, not a restart. Leave it unset for the single-domain Vercel setup in
-section 10: the client then calls same-origin `/v1`, which `vercel.json` proxies to the gateway.
+the API host requires a rebuild, not a restart. Leave it unset for the live frontend-only setup
+below: the client then calls same-origin `/v1`, which `frontend/vercel.json` proxies to the gateway.
+(The multi-service variant in section 10 is not deployed and is not a reason to set it.)
 
 **Live setup (verified 24 Nov 2026).** The web app is a frontend-only Vercel project,
 `ultimate-free-ai-web`, at <https://ultimate-free-ai-web.vercel.app>. Leave `NEXT_PUBLIC_API_URL`
@@ -146,9 +147,17 @@ completion with a `gk_` gateway key.
 > repo root, deploying from any subdirectory picks this file up and creates the project with framework
 > `services`, then fails with `Project framework is set to "services", but no services are declared`.
 > Recover with `vercel project update <name> --framework nextjs`.
+>
+> **Updated 12 Dec 2026:** the Git-connected project this created (`ultimate_free_ai_api`, preset
+> `Services`, root `.`) rebuilt the gateway image on **every push to `master`** and failed at the
+> registry push — `buildah ... push vcr.vercel.com/.../gateway` — with exit 125 for 24 days while the
+> live API ran on Netlify. The project has been deleted. The config now lives at
+> `deploy/vercel/vercel.json`, out of the build path; see `deploy/vercel/README.md`.
 
-Kept for a future single-domain deploy, where the gateway would run as a container.
-`vercel.json` at the repo root would deploy both pieces as one project on one domain:
+Kept for a future single-domain deploy, where the gateway would run as a container. The config is
+`deploy/vercel/vercel.json` — it must be copied to the repo root to deploy, because Vercel resolves
+service `root` paths against the project root. In that position it would serve both pieces as one
+project on one domain:
 
 | Service | Root | Built from | Serves |
 | --- | --- | --- | --- |

@@ -37,8 +37,8 @@ The default API base is same-origin `/v1`.
 
 - **Development:** `next.config.ts` rewrites `/v1/:path*` to
   `${API_PROXY_TARGET}/v1/:path*` (only while `NODE_ENV === 'development'`).
-- **Production:** the root `vercel.json` routes `/v1/*` to the gateway service.
-  Nothing needs to be configured when both services share a domain.
+- **Production:** `frontend/vercel.json` rewrites `/v1/*` and `/healthz` to the API host.
+  Nothing needs to be configured when that origin serves the gateway.
 - **Different origin:** set `NEXT_PUBLIC_API_URL` to the full origin including
   `/v1` (for example `https://api.example.com/v1`) before `npm run build`. Next
   inlines `NEXT_PUBLIC_*` at build time, so changing it later needs a rebuild.
