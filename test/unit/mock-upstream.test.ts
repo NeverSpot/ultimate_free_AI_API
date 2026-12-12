@@ -1,6 +1,7 @@
 import { describe, it, before, after, beforeEach } from 'node:test';
 import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
+import * as net from 'node:net';
 import * as path from 'node:path';
 import type { Server } from 'node:http';
 import {
@@ -55,6 +56,24 @@ interface AdminConfigResponse {
   errorType: string;
   rpmCeiling: number;
   slowClientMode: boolean;
+}
+
+/**
+ * A port the OS just handed out and we released. The test runner starts several files at once,
+ * so a hardcoded port here collides with whatever another file happens to be listening on.
+ */
+async function ephemeralPort(): Promise<number> {
+  return await new Promise((resolve, reject) => {
+    const probe = net.createServer();
+    probe.once('error', reject);
+    probe.listen(0, '127.0.0.1', () => {
+      const address = probe.address();
+      const port = typeof address === 'object' && address !== null ? address.port : 0;
+      probe.close(() => {
+        resolve(port);
+      });
+    });
+  });
 }
 
 describe('mock upstream service', () => {
@@ -301,7 +320,7 @@ describe('mock upstream service', () => {
   });
 
   it('startMockUpstreamServer creates PID file and deletes it on server.close()', async () => {
-    const testPort = 59222;
+    const testPort = await ephemeralPort();
     const testServer = await startMockUpstreamServer(testPort);
     const pidPath = path.resolve(__dirname, '../../load/.mock-upstream.pid');
     assert.equal(fs.existsSync(pidPath), true);
@@ -534,8 +553,8 @@ describe('mock upstream service', () => {
       const busy = await isPortAvailable(PORT);
       assert.equal(busy, false);
 
-      // An unallocated high port should be free
-      const free = await isPortAvailable(59123);
+      // A port the OS just released is free; a hardcoded number may belong to a sibling file.
+      const free = await isPortAvailable(await ephemeralPort());
       assert.equal(free, true);
     });
 

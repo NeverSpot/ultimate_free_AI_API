@@ -122,7 +122,7 @@ GitHub: Settings -> Developer settings -> OAuth Apps -> New. Homepage `https://<
 
 Every URI any `OAUTH_CALLBACK_BASE` can take must appear in **each** provider console: a console that lacks it refuses the sign-in before the user ever reaches this API — GitHub answers `redirect_uri_mismatch` and the browser shows "The redirect_uri is not associated with this application"; Google answers `invalid_request` and names the parameter. Neither reaches the gateway's logs, so only the browser shows the failure. Check before and after every deploy, against that deploy's own env: `node --env-file=.env.prod --import tsx scripts/oauth-doctor.ts` prints the exact URI this build sends and exits non-zero unless every console accepts it. It reads only the OAuth variables, so it runs on a host that has no `ADMIN_TOKEN` yet, and it never prints a secret.
 
-`OAUTH_CALLBACK_BASE` must equal the public origin exactly, with no trailing slash, or the redirect 404s and the session cookie never sets.
+`OAUTH_CALLBACK_BASE` must be the public origin exactly: a trailing slash is tolerated (stripped before use), but a path is not — `https://host/v1` yields `/v1/v1/auth/oauth/...` and the redirect 404s, so the session cookie never sets.
 
 ## 12. Set SITE_URL and publish images
 
