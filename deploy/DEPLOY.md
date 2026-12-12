@@ -118,7 +118,9 @@ $DC exec nginx nginx -s reload
 
 ## 11. Create the OAuth apps
 
-GitHub: Settings -> Developer settings -> OAuth Apps -> New. Homepage `https://<host>`, Authorization callback URL `https://<host>/v1/auth/oauth/github/callback`. Google: Cloud console -> APIs & Services -> Credentials -> OAuth client ID (Web application), authorised JavaScript origin `https://<host>`, authorised redirect URI `https://<host>/v1/auth/oauth/google/callback`. Put the four values in `.env.prod`, then `$DC up -d --wait` to restart the gateway with them.
+GitHub: Settings -> Developer settings -> OAuth Apps -> New. Homepage `https://<host>`, Redirect URIs `https://<host>/v1/auth/oauth/github/callback` (GitHub holds a list of up to 10, so add the dev and prod URIs to one app rather than making a second). Google: Cloud console -> APIs & Services -> Credentials -> OAuth client ID (Web application), authorised JavaScript origin `https://<host>`, authorised redirect URI `https://<host>/v1/auth/oauth/google/callback`. Put the four values in `.env.prod`, then `$DC up -d --wait` to restart the gateway with them.
+
+Every URI any `OAUTH_CALLBACK_BASE` can take must appear in **each** provider console: a console that lacks it answers `redirect_uri_mismatch` before the user ever signs in — visible in the browser as "The redirect_uri is not associated with this application" on GitHub, not as an API error. Check before and after every deploy: `npm run oauth:doctor` prints the exact URI this build sends and exits non-zero if a console disagrees.
 
 `OAUTH_CALLBACK_BASE` must equal the public origin exactly, with no trailing slash, or the redirect 404s and the session cookie never sets.
 
