@@ -64,6 +64,39 @@ const DEFAULT_NODE_ENV = 'development';
 
 const LOG_LEVELS = new Set(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']);
 
+export interface OAuthDoctorConfig {
+  callbackBase: string;
+  github: { clientId: string; clientSecret: string } | null;
+  google: { clientId: string; clientSecret: string } | null;
+}
+
+/**
+ * The OAuth slice of the configuration, for an operator check that must run before (or without)
+ * the rest of the service being provisioned — `scripts/oauth-doctor.ts`. It validates only what
+ * OAuth needs, so it works on a deploy host that holds OAuth secrets but not ADMIN_TOKEN.
+ */
+export function loadOAuthConfig(raw: NodeJS.ProcessEnv): OAuthDoctorConfig {
+  const callbackBase = raw.OAUTH_CALLBACK_BASE?.trim() || DEFAULT_OAUTH_CALLBACK_BASE;
+  if (!/^https?:\/\/[^\s/]+/.test(callbackBase)) {
+    throw new Error(
+      `Invalid configuration:\n  - OAUTH_CALLBACK_BASE must be an absolute http(s) origin (got "${callbackBase}")`,
+    );
+  }
+  const pair = (
+    id: string | undefined,
+    secret: string | undefined,
+  ): { clientId: string; clientSecret: string } | null => {
+    const clientId = id?.trim() ?? '';
+    const clientSecret = secret?.trim() ?? '';
+    return clientId.length > 0 && clientSecret.length > 0 ? { clientId, clientSecret } : null;
+  };
+  return {
+    callbackBase,
+    github: pair(raw.GITHUB_CLIENT_ID, raw.GITHUB_CLIENT_SECRET),
+    google: pair(raw.GOOGLE_CLIENT_ID, raw.GOOGLE_CLIENT_SECRET),
+  };
+}
+
 /**
  * Read and validate configuration from an injected environment.
  *

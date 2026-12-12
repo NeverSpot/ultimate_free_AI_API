@@ -52,4 +52,39 @@ describe('probeRegisteredCallback', () => {
     });
     assert.equal(r.status, 'unknown');
   });
+
+  test('a non-JSON body is unknown, never registered', async () => {
+    const fetchImpl = (async () =>
+      new Response('<html>maintenance</html>', { status: 200 })) as unknown as typeof fetch;
+    const r = await probeRegisteredCallback(github, { redirectUri: uri, fetchImpl });
+    assert.equal(r.status, 'unknown');
+    assert.match(r.reason, /unparsable/i);
+  });
+
+  test('a throwing fetch is unknown, not a crash', async () => {
+    const fetchImpl = (() =>
+      Promise.reject(new Error('getaddrinfo ENOTFOUND'))) as unknown as typeof fetch;
+    const r = await probeRegisteredCallback(github, { redirectUri: uri, fetchImpl });
+    assert.equal(r.status, 'unknown');
+    assert.match(r.reason, /network/i);
+  });
+
+  test('google: invalid_request naming redirect_uri is a mismatch', async () => {
+    const r = await probeRegisteredCallback(google, {
+      redirectUri: uri,
+      fetchImpl: fakeFetch({
+        error: 'invalid_request',
+        error_description: 'Invalid parameter value for redirect_uri: Missing scheme',
+      }),
+    });
+    assert.equal(r.status, 'mismatch');
+  });
+
+  test('google: invalid_request with an unrelated description stays unknown', async () => {
+    const r = await probeRegisteredCallback(google, {
+      redirectUri: uri,
+      fetchImpl: fakeFetch({ error: 'invalid_request', error_description: 'Bad Request' }),
+    });
+    assert.equal(r.status, 'unknown');
+  });
 });

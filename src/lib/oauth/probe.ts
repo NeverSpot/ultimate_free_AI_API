@@ -34,17 +34,26 @@ export async function probeRegisteredCallback(
     redirect_uri: input.redirectUri,
   });
 
-  const response = await fetchImpl(TOKEN_URLS[provider.name], {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/x-www-form-urlencoded',
-      accept: 'application/json',
-      // GitHub rejects requests without a User-Agent.
-      'user-agent': 'ultimate-free-ai-gateway',
-    },
-    body: body.toString(),
-    signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
-  });
+  const response = await (async (): Promise<Response | null> => {
+    try {
+      return await fetchImpl(TOKEN_URLS[provider.name], {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/x-www-form-urlencoded',
+          accept: 'application/json',
+          // GitHub rejects requests without a User-Agent.
+          'user-agent': 'ultimate-free-ai-gateway',
+        },
+        body: body.toString(),
+        signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+      });
+    } catch {
+      return null;
+    }
+  })();
+  if (response === null) {
+    return { status: 'unknown', reason: `${provider.name}: network unreachable` };
+  }
 
   // Google answers a bad code with HTTP 400 and a JSON body, so the body decides, not the status.
   let payload: Record<string, unknown> | null = null;
@@ -66,8 +75,15 @@ export async function probeRegisteredCallback(
   if (error === 'redirect_uri_mismatch') {
     return { status: 'mismatch', reason: `${provider.name}: ${error}` };
   }
+  // Google names the offending parameter instead of giving a dedicated code.
+  if (error === 'invalid_request' && /redirect.?uri/i.test(description)) {
+    return { status: 'mismatch', reason: `${provider.name}: ${detail}` };
+  }
   return {
     status: 'unknown',
-    reason: detail.length > 0 ? `${provider.name}: ${detail}` : `HTTP ${String(response.status)}`,
+    reason:
+      detail.length > 0
+        ? `${provider.name}: ${detail}`
+        : `${provider.name}: unparsable body (HTTP ${String(response.status)})`,
   };
 }
