@@ -54,6 +54,11 @@ export async function probeRegisteredCallback(
     // A non-JSON body falls through to the `unknown` verdict below; it is not a crash.
   }
   const error = payload !== null && typeof payload.error === 'string' ? payload.error : '';
+  const description =
+    payload !== null && typeof payload.error_description === 'string'
+      ? payload.error_description.replace(/\s+/g, ' ').trim().slice(0, 120)
+      : '';
+  const detail = description.length > 0 ? `${error} (${description})` : error;
 
   if (error === REGISTERED_ERROR[provider.name]) {
     return { status: 'registered', reason: `${provider.name}: ${error}` };
@@ -63,6 +68,6 @@ export async function probeRegisteredCallback(
   }
   return {
     status: 'unknown',
-    reason: error.length > 0 ? `${provider.name}: ${error}` : `HTTP ${String(response.status)}`,
+    reason: detail.length > 0 ? `${provider.name}: ${detail}` : `HTTP ${String(response.status)}`,
   };
 }
