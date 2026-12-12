@@ -12,6 +12,7 @@ import {
   createState,
   exchangeCode,
   loadProfile,
+  oauthCallbackUrl,
   OAuthError,
   stateMatches,
   type OAuthProviderConfig,
@@ -89,10 +90,6 @@ function readCookie(request: FastifyRequest, name: string): string | undefined {
   return undefined;
 }
 
-function callbackUrl(redirectBase: string, provider: OAuthProviderName): string {
-  return `${redirectBase.replace(/\/+$/, '')}/v1/auth/oauth/${provider}/callback`;
-}
-
 /** Usernames must satisfy `^[a-zA-Z0-9][a-zA-Z0-9_.-]{2,31}$`; derive one from the profile. */
 function baseUsername(candidate: string | undefined, email: string): string {
   const source = candidate ?? email.split('@')[0] ?? 'user';
@@ -156,7 +153,7 @@ export function registerOAuthRoutes(app: FastifyInstance, deps: OAuthRouteDeps):
     reply.header('Set-Cookie', stateCookie(encodeStateCookie(pending), deps.nodeEnv));
 
     const url = authorizationUrl(provider, {
-      redirectUri: callbackUrl(deps.redirectBase, provider.name),
+      redirectUri: oauthCallbackUrl(deps.redirectBase, provider.name),
       state,
       ...(verifier !== undefined ? { codeChallenge: codeChallengeFor(verifier) } : {}),
       ...(nonce !== undefined ? { nonce } : {}),
@@ -199,7 +196,7 @@ export function registerOAuthRoutes(app: FastifyInstance, deps: OAuthRouteDeps):
     try {
       const tokens = await exchangeCode(provider, {
         code: query.code,
-        redirectUri: callbackUrl(deps.redirectBase, provider.name),
+        redirectUri: oauthCallbackUrl(deps.redirectBase, provider.name),
         ...(pending.verifier !== undefined ? { codeVerifier: pending.verifier } : {}),
         ...(deps.fetchImpl !== undefined ? { fetchImpl: deps.fetchImpl } : {}),
       });

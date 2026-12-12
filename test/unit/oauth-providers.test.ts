@@ -4,8 +4,10 @@ import { describe, test } from 'node:test';
 import {
   codeChallengeFor,
   createCodeVerifier,
+  oauthCallbackUrl,
   OAuthError,
   stateMatches,
+  TOKEN_URLS,
   verifyGoogleIdToken,
 } from '../../src/lib/oauth/providers';
 
@@ -99,5 +101,27 @@ describe('PKCE and state helpers', () => {
     assert.equal(stateMatches('abc', 'abc'), true);
     assert.equal(stateMatches('abc', 'abd'), false);
     assert.equal(stateMatches('abc', 'abcd'), false);
+  });
+});
+
+describe('oauthCallbackUrl', () => {
+  test('appends the callback path to the base', () => {
+    assert.equal(
+      oauthCallbackUrl('https://app.example', 'github'),
+      'https://app.example/v1/auth/oauth/github/callback',
+    );
+  });
+  test('tolerates a trailing slash on the base', () => {
+    assert.equal(
+      oauthCallbackUrl('https://app.example/', 'google'),
+      'https://app.example/v1/auth/oauth/google/callback',
+    );
+  });
+});
+
+describe('TOKEN_URLS', () => {
+  test('covers every provider', () => {
+    assert.deepEqual(Object.keys(TOKEN_URLS).sort(), ['github', 'google']);
+    assert.equal(TOKEN_URLS.github, 'https://github.com/login/oauth/access_token');
   });
 });
